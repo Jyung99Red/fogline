@@ -1,0 +1,236 @@
+// Every tunable number of the game lives here. Plain data, no logic.
+// Angles are in degrees, distances in metres (one map tile = 1 m),
+// times in seconds, speeds in metres per second.
+const gameConfig = {
+    sim: { step: 1 / 60, maxFrame: 0.1 },
+
+    map: {
+        wallHeight: 2.2,
+        coverHeight: 0.95,
+        // One quarter of the arena, the top-left corner. The full 64 x 64 map
+        // is this quarter turned four times about the centre, so all four
+        // corner spawns are equal.
+        //   #  wall: blocks movement, bullets and sight
+        //   =  crate: blocks movement and bullets, not sight
+        //   "  bush: hides whoever stands in it
+        //   .  ground      ,  indoor floor
+        //   S  spawn       L  loot spot
+        quadrant: [
+            '################################',
+            '#.......................""""""..',
+            '#.........#.............""""""..',
+            '#..S...=..#..##########.........',
+            '#......=..#..#,,,,,,,,,...L.....',
+            '#.........#..#,,,,,,,,,.........',
+            '#.........#..,,,,,L,=,#.........',
+            '#..==........,,,,,,,,,#..#####..',
+            '#............#,==,,,,,#..#......',
+            '#............#,,,,,,,,#..#..=...',
+            '#.#####......####,,####..#......',
+            '#...............................',
+            '#.......................==....L.',
+            '#...........""".............#...',
+            '#.###,,###..""".#####.......#...',
+            '#.#,,,,,,#..""".#...........#...',
+            '#.#,L,,,,#......#.L.........#...',
+            '#.#,,,,,,,......#...=."""...#...',
+            '#.#,,,,,,,......#.....""".......',
+            '#.,,,,,,,#............""".......',
+            '#.#,,,,=,#......................',
+            '#.########..........##..........',
+            '#............................==.',
+            '#...L...........................',
+            '#......#...#####.....L..........',
+            '#"""...#........................',
+            '#"""...#..................==....',
+            '#"""...#.....==...........=.....',
+            '#......#........."""............',
+            '#...........L...."""..=.........',
+            '#................"""..=.........',
+            '#...............................'
+        ]
+    },
+
+    camera: {
+        fov: 38,            // vertical field of view
+        tilt: 20,           // camera lean back from straight down
+        halfWidth: 15.5,    // metres always visible left and right of the player
+        lookAhead: 4.2,     // camera leads the aim by this much
+        follow: 9,          // follow sharpness (higher = stiffer)
+        maxTrauma: 1, traumaDecay: 1.6, shakeMove: 0.55, shakeRoll: 0.02
+    },
+
+    unit: {
+        radius: 0.42,
+        hp: 100,
+        maxArmor: 100,
+        runSpeed: 5.0,
+        sneakSpeed: 2.3,     // at or below this the steps make no sound
+        sneakStick: 0.55,    // a touch stick pushed less than this sneaks
+        accel: 38,
+        stride: 1.9,         // metres between two audible steps
+        swapTime: 0.35,
+        healRate: 20,        // medkit heals over time, hp per second
+        pickupRadius: 0.95,  // consumables are taken by walking over them
+        interactRadius: 1.5  // weapons and attachments need the pick-up key
+    },
+
+    vision: {
+        fov: 100,            // the view cone
+        range: 15,
+        nearRadius: 2.4,     // a small circle all round
+        rays: 240,
+        edgeSoft: 7,         // cone edge blend, degrees
+        wallBite: 0.35,      // light reaches this far into a wall face
+        bushRevealDist: 2.4, // someone in a bush is seen only this close
+        shotReveal: 1.0,     // firing from a bush shows you this long
+        darkness: 0.30       // brightness of what lies outside your sight
+    },
+
+    hearing: {
+        stepRange: 15,       // running footsteps carry this far
+        shotRange: 34,       // an unsuppressed shot carries this far
+        zombieStepRange: 10,
+        groanRange: 16,
+        markerJitter: 0.5,   // a heard noise is drawn this far off its true spot
+        markerLife: 1.3
+    },
+
+    zone: {
+        startRadius: 46.5,
+        tick: 0.5,           // damage is dealt in ticks this far apart
+        // Each phase: wait, then shrink to `to` over `shrink` seconds.
+        // `dps` hurts anyone outside from that phase's shrink on.
+        phases: [
+            { wait: 25, shrink: 20, to: 30, dps: 3 },
+            { wait: 18, shrink: 16, to: 19, dps: 6 },
+            { wait: 15, shrink: 14, to: 10, dps: 10 },
+            { wait: 12, shrink: 12, to: 4, dps: 16 },
+            { wait: 10, shrink: 10, to: 0, dps: 26 }
+        ]
+    },
+
+    // spread, moveSpread, bloom, bloomMax: degrees; bloomRecover: degrees/s
+    weapons: {
+        pistol: {
+            name: 'P9 手枪', short: 'P9', tier: 0, dmg: 15, pellets: 1, interval: 0.22, mag: 12, reload: 1.1,
+            spread: 2.0, moveSpread: 2.5, bloom: 1.6, bloomMax: 7, bloomRecover: 14,
+            speed: 62, range: 18, knock: 1.4, shake: 0.12, kick: 0.06, len: 0.32, sound: 'pistol'
+        },
+        smg: {
+            name: '蜂刺 冲锋枪', short: '蜂刺', tier: 1, dmg: 11, pellets: 1, interval: 0.072, mag: 32, reload: 1.7,
+            spread: 3.2, moveSpread: 2.0, bloom: 0.9, bloomMax: 7, bloomRecover: 18,
+            speed: 68, range: 17, knock: 1.0, shake: 0.08, kick: 0.04, len: 0.55, sound: 'smg'
+        },
+        rifle: {
+            name: 'AR-7 突击步枪', short: 'AR-7', tier: 2, dmg: 16, pellets: 1, interval: 0.11, mag: 28, reload: 1.9,
+            spread: 1.5, moveSpread: 3.5, bloom: 1.1, bloomMax: 6, bloomRecover: 12,
+            speed: 85, range: 26, knock: 1.8, shake: 0.14, kick: 0.07, len: 0.8, sound: 'rifle'
+        },
+        shotgun: {
+            name: '破门者 霰弹枪', short: '破门者', tier: 2, dmg: 11, pellets: 8, interval: 0.8, mag: 6, reload: 2.3,
+            spread: 11, moveSpread: 2, bloom: 0, bloomMax: 0, bloomRecover: 10,
+            speed: 60, range: 11, knock: 2.6, shake: 0.38, kick: 0.2, len: 0.72, sound: 'shotgun', selfKnock: 1.6
+        },
+        marksman: {
+            name: '长啸 射手步枪', short: '长啸', tier: 3, dmg: 58, pellets: 1, interval: 0.85, mag: 6, reload: 2.4,
+            spread: 0.35, moveSpread: 5, bloom: 3, bloomMax: 6, bloomRecover: 9,
+            speed: 130, range: 40, knock: 5, shake: 0.32, kick: 0.16, len: 1.05, sound: 'marksman',
+            visionRange: 1.12, pierce: 1
+        }
+    },
+    // Bots and loot draw their guns from this list (the pistol is everyone's sidearm).
+    primaries: ['smg', 'rifle', 'shotgun', 'marksman'],
+
+    // Attachments: `mul` multiplies, `add` adds, `set` overwrites weapon stats.
+    mods: {
+        muzzle: {
+            suppressor: { name: '消音器', short: '消音', desc: '枪声传播 -75%，草丛里开火不暴露', mul: { noise: 0.25, range: 0.92, dmg: 0.95 }, set: { suppressed: true } },
+            compensator: { name: '枪口制退器', short: '制退', desc: '连射扩散 -45%，镜头抖动 -40%', mul: { bloom: 0.55, shake: 0.6, kick: 0.6 } }
+        },
+        mag: {
+            extended: { name: '扩容弹匣', short: '扩容', desc: '弹匣 +50%，换弹慢 15%', mul: { mag: 1.5, reload: 1.15 } },
+            quick: { name: '快拔弹匣', short: '快拔', desc: '换弹时间 -35%', mul: { reload: 0.65 } }
+        },
+        optic: {
+            laser: { name: '激光指示器', short: '激光', desc: '基础扩散 -40%，移动扩散 -30%', mul: { spread: 0.6, moveSpread: 0.7 }, set: { laser: true } },
+            scope: { name: '4倍镜', short: '4倍', desc: '视野距离 +35%，视野角度 -30%', mul: { visionRange: 1.35, visionFov: 0.7 } }
+        },
+        ammo: {
+            ap: { name: '穿甲弹', short: '穿甲', desc: '对护甲伤害 +50%，可多穿透 1 个僵尸', mul: { armorMul: 1.5 }, add: { pierce: 1 } },
+            hollow: { name: '空尖弹', short: '空尖', desc: '对血肉伤害 +25%，击退 +40%', mul: { fleshMul: 1.25, knock: 1.4 } }
+        }
+    },
+    modSlots: { muzzle: '枪口', mag: '弹匣', optic: '瞄具', ammo: '弹药' },
+
+    items: {
+        medkit: { name: '急救包', heal: 50 },
+        armor: { name: '护甲片', armor: 50 },
+        adrenaline: { name: '肾上腺素', time: 10, speedMul: 1.3 },
+        rage: { name: '狂暴针剂', time: 12, dmgMul: 1.25 },
+        radar: { name: '雷达脉冲', time: 4 },
+        silent: { name: '静音靴', time: 20 }
+    },
+
+    loot: {
+        chance: 0.75,
+        weights: { medkit: 20, armor: 20, adrenaline: 8, rage: 8, radar: 6, silent: 6, weapon: 18, mod: 14 },
+        weaponMods: [1, 2],   // a gun found on the ground has this many attachments
+        center: { weapon: 'marksman', mods: 2 }
+    },
+
+    bots: {
+        // reaction: seconds before the first shot at a new target; aimErr,
+        // fireCone: degrees; turnRate: radians/s; lead: share of target
+        // motion led; sneaky: chance to sneak when closing on a sound.
+        easy: { reaction: 0.75, aimErr: 9, turnRate: 4.0, lead: 0.2, fireCone: 9, strafe: 0.5, mods: [0, 1], sneaky: 0.1 },
+        normal: { reaction: 0.42, aimErr: 5, turnRate: 6.5, lead: 0.55, fireCone: 6, strafe: 0.85, mods: [1, 2], sneaky: 0.45 },
+        hard: { reaction: 0.24, aimErr: 2.6, turnRate: 10, lead: 0.85, fireCone: 4, strafe: 1, mods: [2, 3], sneaky: 0.8 }
+    },
+    botLootPhase: [32, 55],   // bots search their own corner this long before roaming
+    botHomeRadius: 14,        // ... staying this close to it
+    botNames: ['游隼', '灰狼', '夜枭', '铁砧', '山猫', '渡鸦', '蝰蛇', '白鲸'],
+    teamColors: [0x3d8bff, 0xe5484d, 0xf5a524, 0xa855f7],
+
+    zombies: {
+        walker: {
+            name: '行尸', hp: 55, speed: 2.1, radius: 0.42, mass: 1, dmg: 14, reach: 0.75, windup: 0.38, recover: 0.45,
+            cooldown: 1.0, sight: 11, staggerDmg: 8, score: 10, color: 0x6f8a5c, cloth: 0x4a4f63
+        },
+        runner: {
+            name: '疾行者', hp: 30, speed: 5.4, radius: 0.38, mass: 0.8, dmg: 9, reach: 0.7, windup: 0.22, recover: 0.35,
+            cooldown: 0.7, sight: 13, staggerDmg: 5, score: 15, color: 0x8a7a5c, cloth: 0x6b3434
+        },
+        bloater: {
+            name: '爆裂者', hp: 70, speed: 1.8, radius: 0.6, mass: 2, dmg: 0, reach: 0, windup: 0, recover: 0,
+            cooldown: 1, sight: 10, staggerDmg: 12, score: 20, color: 0x9aa84a, cloth: 0x5c5a3a,
+            fuse: 0.7, trigger: 1.9, blastRadius: 3.4, blastDmg: 55, blastKnock: 9
+        },
+        spitter: {
+            name: '喷吐者', hp: 60, speed: 2.6, radius: 0.42, mass: 1, dmg: 10, reach: 0.75, windup: 0.35, recover: 0.4,
+            cooldown: 1.0, sight: 13, staggerDmg: 8, score: 20, color: 0x5c8a7a, cloth: 0x3a3a3a,
+            spitRange: 11, spitCd: 2.6, spitWindup: 0.5, spitSpeed: 13, spitDmg: 14, keepDist: 7
+        },
+        brute: {
+            name: '巨像', hp: 650, speed: 1.9, radius: 0.85, mass: 6, dmg: 35, reach: 1.15, windup: 0.6, recover: 0.8,
+            cooldown: 1.6, sight: 12, staggerDmg: 60, score: 100, color: 0x7a6a6a, cloth: 0x2e2e36,
+            chargeMin: 3.5, chargeMax: 10, chargeWindup: 0.75, chargeSpeed: 10, chargeTime: 0.85, chargeCd: 5,
+            chargeDmg: 40, chargeKnock: 14
+        }
+    },
+    waves: {
+        firstBreak: 4, breakTime: 9, baseCount: 6, perWave: 4, maxAlive: 36,
+        spawnInterval: [0.9, 0.3],  // first wave, and the floor it falls to
+        hpGrowth: 0.08,             // +8% zombie health per wave
+        minSpawnDist: 15, supplyDrops: 3, huntPulse: 5, huntChance: 0.6, dropChance: 0.06
+    },
+
+    feel: {
+        hitstopKill: 0.045,   // the world freezes this long when you kill
+        hitstopHeavy: 0.09,   // ... and this long on a big kill
+        gibOverkill: 22,      // damage past zero that bursts a zombie apart
+        shakeKill: 0.16, shakeHurt: 0.35,
+        knockCapZombie: 6.5, knockCapSoldier: 12, // fastest a hit may shove a body, m/s
+        corpseTime: 6, gibTime: 7, decalCap: 450
+    }
+};

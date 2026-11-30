@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "fogline",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8430", "--bind", "127.0.0.1"],
+      "port": 8430
+    }
+  ]
+}

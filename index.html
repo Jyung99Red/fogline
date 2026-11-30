@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#07090c">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>雾线 FOGLINE</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <canvas id="game"></canvas>
+
+    <div id="hud" hidden>
+        <div id="vignette"></div>
+        <div id="hurtflash"></div>
+        <div id="hud-tl"><div id="mode-line"></div><div id="zone-line"></div></div>
+        <div id="minimap-wrap"><canvas id="minimap" width="168" height="168"></canvas></div>
+        <div id="killfeed"></div>
+        <div id="announce"><div class="big"></div><div class="small"></div></div>
+        <div id="toast"></div>
+        <div id="status">
+            <div id="buffs"></div>
+            <div class="bar armor"><i></i></div>
+            <div class="bar hp"><b></b><i></i><span></span></div>
+            <div id="noise-ind"></div>
+        </div>
+        <div id="weapon">
+            <div id="wpn-mods"></div>
+            <div id="wpn-name"></div>
+            <div id="ammo"><span id="ammo-cur"></span><span id="ammo-max"></span></div>
+            <div id="reload-bar"><i></i></div>
+            <div id="wpn-alt"></div>
+        </div>
+        <div id="prompt"></div>
+        <div id="crosshair"><div class="ring"></div><div class="dot"></div><div class="hm"></div></div>
+        <div id="dmgdir"></div>
+        <div id="edges"></div>
+        <div id="numbers"></div>
+        <button id="btn-pause" class="hud-btn" title="暂停 (Esc)">❚❚</button>
+        <div id="touch" hidden>
+            <div id="zone-move" class="tzone"></div>
+            <div id="zone-aim" class="tzone"></div>
+            <div id="stick-move" class="stick"><div class="knob"></div><div class="lbl">静步</div></div>
+            <div id="stick-aim" class="stick aim"><div class="fire-ring"></div><div class="knob"></div></div>
+            <button id="btn-reload" class="tbtn">换弹</button>
+            <button id="btn-swap" class="tbtn">切枪</button>
+            <button id="btn-pick" class="tbtn pick" hidden>拾取</button>
+        </div>
+    </div>
+
+    <div id="menu">
+        <div class="menu-inner">
+            <div class="col">
+                <header>
+                    <h1>雾线 <small>FOGLINE</small></h1>
+                    <p class="tag">视野之外，皆是未知。听脚步，辨方向。</p>
+                </header>
+                <div class="modes">
+                    <button class="mode" data-mode="ffa"><b>4 人乱斗</b><span>四角出生 · 安全区向中心收缩 · 活到最后</span></button>
+                    <button class="mode" data-mode="duo"><b>2v2 组队</b><span>你和 AI 队友，对阵两名 AI</span></button>
+                    <button class="mode" data-mode="zombie"><b>僵尸围城</b><span>守在地图中心，撑过一波又一波</span></button>
+                </div>
+                <div class="row" id="diff-row"><label>AI 难度</label>
+                    <div class="seg" id="diff"><button data-v="easy">简单</button><button data-v="normal">普通</button><button data-v="hard">困难</button></div>
+                </div>
+                <button id="btn-start" class="primary">开始游戏</button>
+                <details class="help">
+                    <summary>操作说明</summary>
+                    <p><b>电脑</b>：WASD 移动 · 鼠标瞄准 · 左键射击 · Shift 静步（无脚步声）· R 换弹 · Q/1/2/滚轮 切枪 · E 或右键 拾取武器/配件 · Esc 暂停</p>
+                    <p><b>手机（横屏）</b>：左摇杆移动，轻推为静步 · 右摇杆瞄准，推过外圈自动开火</p>
+                    <p>你只能看到前方视野锥和身边一小圈。看不见的敌人奔跑、开枪会在地上显示波纹并发出方位声音。急救包、护甲和药剂走过即拾取。</p>
+                </details>
+            </div>
+            <div class="col smith">
+                <h2>改装台 <small>主武器（副武器固定为 P9 手枪）</small></h2>
+                <div id="smith-guns"></div>
+                <div id="smith-slots"></div>
+                <div id="smith-stats"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="pause" class="overlay" hidden>
+        <div class="panel">
+            <h2>暂停</h2>
+            <label class="vol">音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+            <button id="btn-resume" class="primary">继续</button>
+            <button id="btn-quit">返回菜单</button>
+        </div>
+    </div>
+
+    <div id="result" class="overlay" hidden>
+        <div class="panel">
+            <h2></h2>
+            <p class="sub"></p>
+            <div class="rows"></div>
+            <button id="btn-watch">继续观战</button>
+            <button id="btn-again" class="primary">再来一局</button>
+            <button id="btn-menu">返回菜单</button>
+        </div>
+    </div>
+
+    <div id="rotate">请将手机横屏游玩</div>
+    <div id="boot">正在加载…</div>
+
+    <script type="module">
+        // three.js is the one ES module; it becomes the global THREE, then the
+        // game's plain scripts load in order (each defines one global).
+        const scripts = [
+            'game_config.js',
+            'core/math.js', 'core/loop.js', 'core/map.js', 'core/weapons.js', 'core/perception.js',
+            'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js',
+            'render/vis_shader.js', 'render/world_view.js', 'render/figures.js', 'render/fx.js',
+            'ui/sfx.js', 'ui/input.js', 'ui/hud.js', 'ui/menu.js', 'ui/app.js'
+        ];
+        const boot = document.getElementById('boot');
+        const fail = msg => { boot.textContent = '加载失败：' + msg; boot.style.color = '#ff8080'; };
+        window.addEventListener('error', e => fail(`${e.message} (${e.filename?.split('/').pop()}:${e.lineno})`));
+        try {
+            window.THREE = await import('./vendor/three/three.module.min.js');
+            const v = Date.now();
+            for (const src of scripts) {
+                await new Promise((resolve, reject) => {
+                    const s = document.createElement('script');
+                    s.src = `${src}?v=${v}`; s.onload = resolve; s.onerror = () => reject(new Error(src));
+                    document.body.appendChild(s);
+                });
+            }
+            App.start();
+            boot.remove();
+        } catch (e) { console.error(e); fail(e.message); }
+    </script>
+</body>
+
+</html>

@@ -7,6 +7,9 @@ const Fx = (() => {
     let lit, glow, decals, tracers;
     const flashes = [], lights = [], ripples = [], shocks = [];
     let flashI = 0, rippleI = 0, shockI = 0;
+    // Bullets drawn from a muzzle the camera sees (first person): id -> start offset.
+    const tagged = new Map();
+    const X = new THREE.Vector3(1, 0, 0), dir3 = new THREE.Vector3();
     const dummy = new THREE.Object3D(), col = new THREE.Color();
     const rnd = (a, b) => a + Math.random() * (b - a);
     const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -57,15 +60,19 @@ const Fx = (() => {
             g.fill();
         });
         const fg = new THREE.PlaneGeometry(1, 1); fg.rotateX(-Math.PI / 2);
+        // Each flash is two crossed planes, so it shows from above and from eye level.
+        const fv = new THREE.PlaneGeometry(1, 1);
         for (let i = 0; i < 12; i++) {
-            const m = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({ map: star, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));
+            const mat = new THREE.MeshBasicMaterial({ map: star, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+            const m = new THREE.Mesh(fg, mat);
+            m.add(new THREE.Mesh(fv, mat));
             m.visible = false; scene.add(m); flashes.push({ m, t: 0 });
         }
         for (let i = 0; i < 4; i++) {
             const l = new THREE.PointLight(0xffb060, 0, 9, 2);
             scene.add(l); lights.push({ l, t: 0, life: 1, base: 0 });
         }
-        const rg = new THREE.RingGeometry(0.78, 1, 36); rg.rotateX(-Math.PI / 2);
+        const rg = new THREE.RingGeometry(0.92, 1, 48); rg.rotateX(-Math.PI / 2);
         for (let i = 0; i < 40; i++) {
             const m = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
             m.visible = false; m.renderOrder = 5; scene.add(m); ripples.push({ m, t: 0, life: 1, size: 1 });
@@ -175,19 +182,22 @@ const Fx = (() => {
     // ---- public effects ----
     const BLOOD = [0x6e0b0b, 0x8a1010, 0x520707, 0x7a1a0e];
     const GREEN = [0x6a8a1a, 0x8aa82a, 0x4e6a12];
-    function shot(ev, visible, enemyLaser) {
+    // noFlash: the shooter's own first-person view draws its flash itself.
+    function shot(ev, visible, noFlash) {
         const a = ev.aim, dx = Math.cos(a), dz = Math.sin(a), off = 0.42 + ev.len + (ev.suppressed ? 0.3 : 0.12);
         const mx = ev.x + dx * off, mz = ev.z + dz * off;
         if (!visible) return;
-        if (!ev.suppressed) {
+        const big = ev.sound === 'shotgun' || ev.sound === 'marksman';
+        // The flash lights the surroundings in either view.
+        if (!ev.suppressed) light(mx, 1.5, mz, 0xffb060, big ? 30 : 16, 9, 0.07);
+        if (!ev.suppressed && !noFlash) {
             const f = flashes[flashI++ % flashes.length];
             f.m.position.set(mx + dx * 0.2, 1.15, mz + dz * 0.2); f.m.rotation.y = -a;
-            const big = ev.sound === 'shotgun' || ev.sound === 'marksman';
-            f.m.scale.set(rnd(0.8, 1.2) * (big ? 1.6 : 1), 1, rnd(0.45, 0.7) * (big ? 1.4 : 1));
+            const w = rnd(0.45, 0.7) * (big ? 1.4 : 1);
+            f.m.scale.set(rnd(0.8, 1.2) * (big ? 1.6 : 1), w, w);
             f.t = 0.05; f.m.visible = true;
-            light(mx, 1.5, mz, 0xffb060, big ? 30 : 16, 9, 0.07);
             for (let i = 0; i < (big ? 6 : 2); i++) emit(glow, { x: mx, y: 1.15, z: mz, vx: dx * rnd(8, 16) + rnd(-2, 2), vy: rnd(-1, 1.5), vz: dz * rnd(8, 16) + rnd(-2, 2), size: 0.05, life: rnd(0.06, 0.14), color: 0xffc070, grav: 0, drag: 6, streak: true });
-        } else {
+        } else if (!noFlash) {
             emit(glow, { x: mx, y: 1.15, z: mz, vx: dx * 2, vy: 0.4, vz: dz * 2, size: 0.12, life: 0.08, color: 0x806040, grav: 0, drag: 4 });
         }
         // A spent case flies out to the right.
@@ -217,7 +227,7 @@ const Fx = (() => {
     function armorSpark(x, z, dx, dz) {
         for (let i = 0; i < 7; i++) emit(glow, { x, y: 1.1, z, vx: -dx * rnd(2, 6) + rnd(-3, 3), vy: rnd(0, 4), vz: -dz * rnd(2, 6) + rnd(-3, 3), size: 0.05, life: rnd(0.15, 0.35), color: 0x7ac8ff, grav: 12, drag: 2, streak: true });
     }
-    function impact(ev) {
+    function impact(ev, y = 1.1) {
         const { x, z, nx, nz } = ev;
         if (ev.kind === 'acid') {
             for (let i = 0; i < 10; i++) emit(glow, { x, y: 0.6, z, vx: rnd(-3, 3) + nx * 2, vy: rnd(1, 3), vz: rnd(-3, 3) + nz * 2, size: rnd(0.06, 0.12), life: rnd(0.3, 0.6), color: 0x7cff3a, grav: 12, drag: 1 });
@@ -225,9 +235,9 @@ const Fx = (() => {
             return;
         }
         const wood = ev.tile === GameMap.COVER;
-        for (let i = 0; i < 5; i++) emit(glow, { x, y: 1.1, z, vx: nx * rnd(2, 6) + rnd(-3, 3), vy: rnd(0, 4), vz: nz * rnd(2, 6) + rnd(-3, 3), size: 0.04, life: rnd(0.1, 0.25), color: 0xffd080, grav: 14, drag: 2, streak: true });
-        for (let i = 0; i < 3; i++) emit(lit, { x: x + nx * 0.05, y: 1.1, z: z + nz * 0.05, vx: nx * rnd(1, 3) + rnd(-1, 1), vy: rnd(0.5, 2.5), vz: nz * rnd(1, 3) + rnd(-1, 1), size: rnd(0.04, 0.08), life: rnd(0.6, 1.2), color: wood ? 0x8a6a3a : 0x8a909a, grav: 12, bounce: 0.2 });
-        emit(lit, { x: x + nx * 0.1, y: 1.1, z: z + nz * 0.1, vx: nx * 0.6, vy: 0.4, vz: nz * 0.6, size: 0.22, life: 0.5, color: wood ? 0x6a5a40 : 0x6a7078, grav: -0.5, drag: 3, spin: 2 });
+        for (let i = 0; i < 5; i++) emit(glow, { x, y, z, vx: nx * rnd(2, 6) + rnd(-3, 3), vy: rnd(0, 4), vz: nz * rnd(2, 6) + rnd(-3, 3), size: 0.04, life: rnd(0.1, 0.25), color: 0xffd080, grav: 14, drag: 2, streak: true });
+        for (let i = 0; i < 3; i++) emit(lit, { x: x + nx * 0.05, y, z: z + nz * 0.05, vx: nx * rnd(1, 3) + rnd(-1, 1), vy: rnd(0.5, 2.5), vz: nz * rnd(1, 3) + rnd(-1, 1), size: rnd(0.04, 0.08), life: rnd(0.6, 1.2), color: wood ? 0x8a6a3a : 0x8a909a, grav: 12, bounce: 0.2 });
+        emit(lit, { x: x + nx * 0.1, y, z: z + nz * 0.1, vx: nx * 0.6, vy: 0.4, vz: nz * 0.6, size: 0.22, life: 0.5, color: wood ? 0x6a5a40 : 0x6a7078, grav: -0.5, drag: 3, spin: 2 });
     }
     // Burst a body into chunks of its own colours.
     function gib(x, z, dx, dz, colors, big = 1) {
@@ -282,6 +292,17 @@ const Fx = (() => {
         r.m.position.set(x, 0.06, z); r.m.material.color.setHex(color); r.t = 0; r.life = life * C().hearing.markerLife; r.size = size; r.m.visible = true;
     }
 
+    // Bullets `first`..`first+count-1`, fired from (sx, sz), are drawn starting at the
+    // world point `from` and easing onto their true line at height `y` within `ease` metres.
+    function tagBullets(first, count, sx, sz, from, y, ease = 7) {
+        for (let i = 0; i < count; i++) tagged.set(first + i, { sx, sz, y, ease, ox: from.x - sx, oy: from.y - y, oz: from.z - sz });
+    }
+    function tracerPoint(t, b, tg, out) {
+        const k = Math.max(0, 1 - t / tg.ease);
+        return out.set(tg.sx + b.dx * t + tg.ox * k, tg.y + tg.oy * k, tg.sz + b.dz * t + tg.oz * k);
+    }
+    const pa = new THREE.Vector3(), pb = new THREE.Vector3();
+
     // Per frame. `simDt` is time the effects advance (slowed in a hitstop).
     function update(world, alpha, dt, simDt, localTeam) {
         stepPool(lit, simDt, false);
@@ -299,8 +320,24 @@ const Fx = (() => {
         for (const b of world.bullets) {
             if (k >= 600) break;
             const back = b.speed * step * (1 - alpha), tr = b.travel - back;
-            if (tr <= b.start) continue;
+            if (tr <= (tagged.has(b.id) ? 0.05 : b.start)) continue;
             const x = b.x - b.dx * back, z = b.z - b.dz * back;
+            const tg = tagged.get(b.id);
+            if (tg) {
+                // From the muzzle on screen, easing onto the bullet's line.
+                const len = Math.min(tr, 1.9 * b.speed / 85);
+                tracerPoint(tr - len, b, tg, pa); tracerPoint(tr, b, tg, pb);
+                dir3.subVectors(pb, pa);
+                const l = dir3.length();
+                if (l < 1e-4) continue;
+                dummy.position.addVectors(pa, pb).multiplyScalar(0.5);
+                dummy.quaternion.setFromUnitVectors(X, dir3.multiplyScalar(1 / l));
+                dummy.scale.set(l, 0.03, 0.03);
+                col.setHex(0xfff0b0);
+                dummy.updateMatrix(); tracers.setMatrixAt(k, dummy.matrix); tracers.setColorAt(k, col); k++;
+                dummy.quaternion.identity();
+                continue;
+            }
             if (b.kind === 'acid') {
                 dummy.position.set(x, 0.95, z); dummy.rotation.set(0, 0, 0); dummy.scale.set(0.26, 0.26, 0.26);
                 col.setHex(0x8cff40);
@@ -313,6 +350,7 @@ const Fx = (() => {
             dummy.updateMatrix(); tracers.setMatrixAt(k, dummy.matrix); tracers.setColorAt(k, col); k++;
         }
         tracers.count = k; tracers.instanceMatrix.needsUpdate = true; if (tracers.instanceColor) tracers.instanceColor.needsUpdate = true;
+        if (tagged.size) { const live = new Set(world.bullets.map(b => b.id)); for (const id of tagged.keys()) if (!live.has(id)) tagged.delete(id); }
 
         for (const f of flashes) if (f.m.visible) { f.t -= dt; if (f.t <= 0) f.m.visible = false; }
         for (const l of lights) { l.t = Math.max(0, l.t - simDt); l.l.intensity = l.base * (l.t / l.life); }
@@ -334,5 +372,5 @@ const Fx = (() => {
         }
     }
 
-    return { init, reset, update, shot, blood, armorSpark, impact, gib, bodyPool, explosion, emerge, dust, sparkle, ripple, decal, light, BLOOD, GREEN };
+    return { init, reset, update, shot, blood, armorSpark, impact, gib, bodyPool, explosion, emerge, dust, sparkle, ripple, decal, light, tagBullets, BLOOD, GREEN };
 })();

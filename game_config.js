@@ -57,7 +57,19 @@ const gameConfig = {
         halfWidth: 15.5,    // metres always visible left and right of the player
         lookAhead: 4.2,     // camera leads the aim by this much
         follow: 9,          // follow sharpness (higher = stiffer)
-        maxTrauma: 1, traumaDecay: 1.6, shakeMove: 0.55, shakeRoll: 0.02
+        maxTrauma: 1, traumaDecay: 1.6, shakeMove: 0.55, shakeRoll: 0.02,
+        // Behind the title screen: a calm, wide camera that drifts after one bot at a time.
+        demo: { halfWidth: 21, follow: 1.2, lookAhead: 0, switchEvery: 14 },
+        // On a phone the camera stays centred on you (0) instead of leading the aim (1),
+        // single shots do not shake it, and other shakes are scaled by touchShake.
+        touchLead: 0, touchShake: 0.5
+    },
+
+    // First person. Look speeds are radians per pixel at sensitivity 1.
+    fps: {
+        fov: 75, eye: 1.6, near: 0.05, pitchLimit: 1.15, bob: 0.035, bobRate: 1.8,
+        fogNear: 7, fogFar: 28,
+        mouseLook: 0.0022, touchLook: 0.0065
     },
 
     unit: {
@@ -128,9 +140,11 @@ const gameConfig = {
             speed: 85, range: 26, knock: 1.8, shake: 0.14, kick: 0.07, len: 0.8, sound: 'rifle'
         },
         shotgun: {
-            name: '破门者 霰弹枪', short: '破门者', tier: 2, dmg: 11, pellets: 8, interval: 0.8, mag: 6, reload: 2.3,
+            // Loads shell by shell: `reloadStart` to get ready, then `reload` per shell; firing stops it.
+            name: '破门者 霰弹枪', short: '破门者', tier: 2, dmg: 11, pellets: 8, interval: 0.8, mag: 6, reload: 0.42,
+            reloadMode: 'shell', reloadStart: 0.3,
             spread: 11, moveSpread: 2, bloom: 0, bloomMax: 0, bloomRecover: 10,
-            speed: 60, range: 11, knock: 2.6, shake: 0.38, kick: 0.2, len: 0.72, sound: 'shotgun', selfKnock: 1.6
+            speed: 60, range: 11, knock: 0.6, shake: 0.38, kick: 0.2, len: 0.72, sound: 'shotgun', selfKnock: 0.4
         },
         marksman: {
             name: '长啸 射手步枪', short: '长啸', tier: 3, dmg: 58, pellets: 1, interval: 0.85, mag: 6, reload: 2.4,
@@ -141,6 +155,20 @@ const gameConfig = {
     },
     // Bots and loot draw their guns from this list (the pistol is everyone's sidearm).
     primaries: ['smg', 'rifle', 'shotgun', 'marksman'],
+    // Who starts with a primary gun: in PvP everyone lands with the pistol only.
+    startWithPrimary: { ffa: false, duo: false, zombie: true },
+
+    // Ammunition is counted in magazines. One magazine fills the standard
+    // magazine of whatever gun is in hand (32 SMG rounds, 28 rifle, 6 shells,
+    // 6 marksman rounds), so a pick-up is worth the same to every gun and each
+    // gun's magazine size is what balances it. Partial reloads use part of one.
+    ammo: {
+        free: ['pistol'],          // these never run dry: nobody is left unarmed
+        start: { pvp: 0, zombie: 5 },
+        box: 2,                    // magazines in an ammo pick-up
+        max: 10,                   // most magazines a soldier carries
+        withWeapon: 1              // magazines that come with a gun picked up the first time
+    },
 
     // Attachments: `mul` multiplies, `add` adds, `set` overwrites weapon stats.
     mods: {
@@ -165,17 +193,14 @@ const gameConfig = {
 
     items: {
         medkit: { name: '急救包', heal: 50 },
-        armor: { name: '护甲片', armor: 50 },
-        adrenaline: { name: '肾上腺素', time: 10, speedMul: 1.3 },
-        rage: { name: '狂暴针剂', time: 12, dmgMul: 1.25 },
-        radar: { name: '雷达脉冲', time: 4 },
-        silent: { name: '静音靴', time: 20 }
+        armor: { name: '护甲片', armor: 50 }
     },
 
     loot: {
         chance: 0.75,
-        weights: { medkit: 20, armor: 20, adrenaline: 8, rage: 8, radar: 6, silent: 6, weapon: 18, mod: 14 },
-        weaponMods: [1, 2],   // a gun found on the ground has this many attachments
+        weights: { medkit: 18, armor: 16, weapon: 5, mod: 22, ammo: 28 },
+        weaponsPerQuarter: 1, // guns placed for sure in each quarter, on top of the weighted draw
+        weaponMods: [0, 2],   // a gun found on the ground has this many attachments
         center: { weapon: 'marksman', mods: 2 }
     },
 
@@ -187,6 +212,9 @@ const gameConfig = {
         normal: { reaction: 0.42, aimErr: 5, turnRate: 6.5, lead: 0.55, fireCone: 6, strafe: 0.85, mods: [1, 2], sneaky: 0.45 },
         hard: { reaction: 0.24, aimErr: 2.6, turnRate: 10, lead: 0.85, fireCone: 4, strafe: 1, mods: [2, 3], sneaky: 0.8 }
     },
+    // How bots look around when not fighting: turn speed (radians/s), how far
+    // they glance either side of the way they walk (radians), how fast they glance.
+    botLook: { turn: 3.2, glance: 0.25, glanceRate: 0.6 },
     botLootPhase: [32, 55],   // bots search their own corner this long before roaming
     botHomeRadius: 14,        // ... staying this close to it
     botNames: ['游隼', '灰狼', '夜枭', '铁砧', '山猫', '渡鸦', '蝰蛇', '白鲸'],
@@ -222,7 +250,7 @@ const gameConfig = {
         firstBreak: 4, breakTime: 9, baseCount: 6, perWave: 4, maxAlive: 36,
         spawnInterval: [0.9, 0.3],  // first wave, and the floor it falls to
         hpGrowth: 0.08,             // +8% zombie health per wave
-        minSpawnDist: 15, supplyDrops: 3, huntPulse: 5, huntChance: 0.6, dropChance: 0.06
+        minSpawnDist: 15, supplyDrops: 3, huntPulse: 5, huntChance: 0.6, dropChance: 0.06, ammoDropChance: 0.12
     },
 
     feel: {

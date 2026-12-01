@@ -34,10 +34,10 @@ const Bot = (() => {
             b.heard = null;
         } else {
             b.targetId = 0;
-            // What teammates see, or a radar pulse shows, is known too.
+            // What teammates see is known too.
             for (const e of w.units) {
                 if (e.kind !== 'soldier' || !e.alive || e.team === u.team) continue;
-                if ((u.buffs.radar > 0 || Perception.teamSees(w, u.team, e.id)) && M.dist(u, e) < 35) b.lastSeen = { x: e.x, z: e.z, t: w.time };
+                if (Perception.teamSees(w, u.team, e.id) && M.dist(u, e) < 35) b.lastSeen = { x: e.x, z: e.z, t: w.time };
             }
         }
         b.reactT -= dt;
@@ -57,8 +57,12 @@ const Bot = (() => {
         b.heardSeq = w.noiseSeq || 0;
 
         // Weapon upkeep.
-        if (u.cur === 1 && !target && u.swapT <= 0) inp.swap = true;
-        if (!target && wpn.ammo < s.mag * 0.6 && wpn.reloadT <= 0) inp.reload = true;
+        const prim = u.weapons[0];
+        if (u.swapT <= 0 && wpn.reloadT <= 0) {
+            if (u.cur === 1 && prim && Weapons.usable(u, prim) && (!target || wpn.ammo === 0)) inp.swap = true;
+            else if (u.cur === 0 && !Weapons.usable(u, prim)) inp.swap = true;
+        }
+        if (!target && wpn.ammo < s.mag * 0.6 && wpn.reloadT <= 0 && Weapons.reserve(u, wpn) > 0) inp.reload = true;
 
         // Where to go.
         const z = w.zone, zr = z ? Zone.target(z) : Infinity, dc = z ? Math.hypot(u.x - z.cx, u.z - z.cz) : 0;
@@ -86,7 +90,7 @@ const Bot = (() => {
         }
         if (mode === 'hunt' && M.dist(u, goal) < 1.2) b.lastSeen = null;
         if (mode === 'investigate' && M.dist(u, goal) < 1.2) b.heard = null;
-        if (mode === 'loot' && goal.kind !== 'item' && M.dist(u, goal) < 1.0) inp.interact = true;
+        if (mode === 'loot' && (goal.kind === 'weapon' || goal.kind === 'mod') && M.dist(u, goal) < 1.0) inp.interact = true;
         b.mode = mode;
 
         // How to move.
@@ -123,13 +127,19 @@ const Bot = (() => {
         if (target) {
             const lead = (td / s.speed) * D.lead;
             b.aimErrT -= dt;
-            if (b.aimErrT <= 0) { b.aimErr = rng.gauss() * D.aimErr * M.DEG; b.aimErrT = rng.range(0.2, 0.5); }
+            if (b.aimErrT <= 0) { b.aimErrTo = rng.gauss() * D.aimErr * M.DEG; b.aimErrT = rng.range(0.25, 0.55); }
+            b.aimErr += ((b.aimErrTo || 0) - b.aimErr) * M.damp(9, dt);
             desired = Math.atan2(target.z + target.vz * lead - u.z, target.x + target.vx * lead - u.x) + b.aimErr;
         } else if (mode === 'hunt' && b.lastSeen) desired = Math.atan2(b.lastSeen.z - u.z, b.lastSeen.x - u.x);
         else if (b.heard && w.time - b.heard.t < 3) desired = Math.atan2(b.heard.z - u.z, b.heard.x - u.x);
-        else if (Math.hypot(mvx, mvz) > 0.1) desired = Math.atan2(mvz, mvx) + Math.sin(w.time * 1.3 + u.id) * 0.5;
-        else desired = u.aim + dt * 0.8;
-        inp.aim = u.aim + M.clamp(M.angleDiff(u.aim, desired), -D.turnRate * dt, D.turnRate * dt);
+        else if (Math.hypot(mvx, mvz) > 0.1) {
+            // Look where it walks, glancing a little either side, smoothed so turns at waypoints do not snap.
+            const L = C().botLook;
+            b.walkDir = b.walkDir === undefined ? Math.atan2(mvz, mvx) : b.walkDir + M.angleDiff(b.walkDir, Math.atan2(mvz, mvx)) * M.damp(4, dt);
+            desired = b.walkDir + Math.sin(w.time * L.glanceRate * M.TAU / 2 + u.id) * L.glance;
+        } else desired = u.aim + dt * 0.5;
+        const turn = target || (b.heard && w.time - b.heard.t < 1.5) ? D.turnRate : Math.min(D.turnRate, C().botLook.turn);
+        inp.aim = u.aim + M.clamp(M.angleDiff(u.aim, desired), -turn * dt, turn * dt);
 
         // When to pull the trigger.
         if (target && b.reactT <= 0) {
@@ -166,11 +176,13 @@ const Bot = (() => {
             return true;
         }
         const mine = u.weapons[0];
+        if (p.kind === 'ammo') return !!mine && u.mags < 4;
         if (p.kind === 'weapon') {
+            if (!mine) return true;
             const count = wp => Object.values(wp.mods).filter(Boolean).length;
             return p.weapon.s.tier > mine.s.tier || (p.weapon.s.tier === mine.s.tier && count(p.weapon) > count(mine) + 1);
         }
-        return !mine.mods[p.slot];
+        return !u.weapons[u.cur].mods[p.slot];
     }
     function nearestPickup(w, u, pred, maxD) {
         let best = null, bd = maxD;

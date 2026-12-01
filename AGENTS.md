@@ -21,12 +21,20 @@ the module.
   later (host runs `Sim.step`, guests send input, host sends state/events).
 - `render/` three.js only, reads the simulation and never writes it:
   `vis_shader.js` darkens everything the local team cannot see (a
-  top-down sight texture), `world_view.js` the arena, camera and pick-ups,
-  `figures.js` blocky soldiers and zombies, `fx.js` particles, decals,
-  tracers, flashes, noise ripples.
-- `ui/` DOM and input: procedural sound (`sfx.js`), keyboard/mouse and
-  touch sticks (`input.js`), HUD, menu with the gunsmith, and `app.js`
-  (frame loop, events to effects, pause/result/spectate).
+  top-down sight texture), `world_view.js` the arena, both cameras and
+  pick-ups, `figures.js` blocky soldiers and zombies, `fx.js` particles,
+  decals, tracers, flashes, noise ripples.
+- `render/rig/` the view framework, written to be reused in other games:
+  no game rules, no `gameConfig`, options passed in. `weapon_anim.js`
+  (no three.js) turns fire / reload / draw / empty and movement into a
+  weapon pose; `topdown_rig.js` and `fps_rig.js` drive a camera;
+  `viewmodel.js` draws first-person arms and gun from that same pose.
+  Each soldier figure owns a WeaponAnim; the first-person view model reads
+  the local figure's, so one animation serves both views.
+- `ui/` DOM and input: procedural sound (`sfx.js`), player settings
+  (`settings.js`), keyboard/mouse with pointer lock and touch sticks for
+  both views (`input.js`), HUD, menu with the gunsmith, and `app.js`
+  (frame loop, view switching, events to effects, pause/result/spectate).
 - `tests/` Node tests of the simulation: `node --test tests/sim.test.cjs`.
 
 Console helpers while the game runs: `App.debug.world`,

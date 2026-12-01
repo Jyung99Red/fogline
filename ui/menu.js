@@ -1,16 +1,21 @@
-// The title screen: mode, bot difficulty and the gunsmith (pick a primary
-// and one attachment per slot, with its stats shown). Choices are kept in
-// localStorage when the browser allows it.
+// The title screen: mode, bot difficulty and the gunsmith. The gunsmith
+// keeps one set of attachments per gun: the pistol's are used in every
+// mode (PvP starts with the pistol only); the starred primary is carried
+// into zombie mode. Choices are kept in localStorage when the browser allows.
 const Menu = (() => {
     const C = () => gameConfig;
     const $ = id => document.getElementById(id);
-    const KEY = 'fogline.menu.v1';
-    let st = { mode: 'ffa', difficulty: 'normal', loadout: { type: 'rifle', mods: {} } }, onStart = () => {};
+    const KEY = 'fogline.menu.v2', OLD = 'fogline.menu.v1';
+    const GUNS = () => ['pistol', ...C().primaries];
+    let st = { mode: 'ffa', difficulty: 'normal', tab: 'pistol', loadout: { primary: 'rifle', mods: {} } }, onStart = () => {};
 
     function load() {
         try {
             const s = JSON.parse(localStorage.getItem(KEY) || 'null');
-            if (s && C().weapons[s.loadout?.type]) st = { ...st, ...s, loadout: { type: s.loadout.type, mods: { ...s.loadout.mods } } };
+            if (s) { st = { ...st, ...s, loadout: { primary: s.loadout?.primary || 'rifle', mods: { ...(s.loadout?.mods || {}) } } }; return; }
+            // The first version kept a single primary and its attachments.
+            const o = JSON.parse(localStorage.getItem(OLD) || 'null');
+            if (o && C().weapons[o.loadout?.type]) st = { ...st, mode: o.mode || st.mode, difficulty: o.difficulty || st.difficulty, loadout: { primary: o.loadout.type, mods: { [o.loadout.type]: { ...o.loadout.mods } } } };
         } catch (_) { /* storage unavailable: defaults */ }
     }
     function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (_) { /* ignore */ } }
@@ -18,15 +23,17 @@ const Menu = (() => {
     function init(opts) {
         onStart = opts.onStart;
         load();
+        if (!GUNS().includes(st.tab)) st.tab = 'pistol';
         document.querySelectorAll('#menu .mode').forEach(b => b.addEventListener('click', () => { st.mode = b.dataset.mode; save(); Sfx.unlock(); Sfx.ui(); render(); }));
         document.querySelectorAll('#diff button').forEach(b => b.addEventListener('click', () => { st.difficulty = b.dataset.v; save(); Sfx.unlock(); Sfx.ui(); render(); }));
         $('btn-start').addEventListener('click', () => { Sfx.unlock(); save(); onStart({ mode: st.mode, difficulty: st.difficulty, loadout: JSON.parse(JSON.stringify(st.loadout)) }); });
+        $('btn-menu-settings').addEventListener('click', () => { Sfx.unlock(); Sfx.ui(); Settings.open(); });
         render();
     }
 
     // Stat bars: each 0..1 against the best gun.
     function bars(type, mods) {
-        const s = Weapons.stats(type, mods), all = C().primaries.concat('pistol').map(t => Weapons.stats(t, {}));
+        const s = Weapons.stats(type, mods), all = GUNS().map(t => Weapons.stats(t, {}));
         const dps = x => (x.dmg * x.pellets) / x.interval, max = f => Math.max(...all.map(f));
         return [
             ['伤害', (s.dmg * s.pellets) / max(x => x.dmg * x.pellets), `${Math.round(s.dmg)}${s.pellets > 1 ? '×' + s.pellets : ''}`],
@@ -34,8 +41,9 @@ const Menu = (() => {
             ['火力', dps(s) / max(dps), `${Math.round(dps(s))}/秒`],
             ['精准', 1 - Math.min(1, (s.spread + s.bloomMax * 0.5) / max(x => x.spread + x.bloomMax * 0.5)), `${(s.spread / M.DEG).toFixed(1)}°`],
             ['射程', s.range / max(x => x.range), `${Math.round(s.range)}m`],
-            ['弹匣', s.mag / max(x => x.mag), `${s.mag}`],
-            ['换弹', 1 - s.reload / 3, `${s.reload.toFixed(1)}s`],
+            ['弹匣', s.mag / max(x => x.mag), s.free ? `${s.mag} · 弹药无限` : `${s.mag}`],
+            // A shell-by-shell gun is rated by a full reload from empty.
+            ['换弹', 1 - (s.shell ? s.reloadStart + s.mag * s.reload : s.reload) / 3.5, s.shell ? `逐发 ${s.reload.toFixed(2)}s` : `${s.reload.toFixed(1)}s`],
             ['视野', (C().vision.range * s.visionRange) / 25, `${Math.round(C().vision.range * s.visionRange)}m / ${Math.round(C().vision.fov * s.visionFov)}°`],
             ['隐蔽', 1.08 - s.noise / C().hearing.shotRange, `枪声 ${Math.round(s.noise)}m`]
         ];
@@ -45,22 +53,31 @@ const Menu = (() => {
         document.querySelectorAll('#menu .mode').forEach(b => b.classList.toggle('on', b.dataset.mode === st.mode));
         document.querySelectorAll('#diff button').forEach(b => b.classList.toggle('on', b.dataset.v === st.difficulty));
         $('diff-row').style.visibility = st.mode === 'zombie' ? 'hidden' : 'visible';
-        const lo = st.loadout;
-        $('smith-guns').innerHTML = C().primaries.map(t => `<button data-t="${t}" class="${t === lo.type ? 'on' : ''}">${C().weapons[t].name}</button>`).join('');
-        $('smith-guns').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { lo.type = b.dataset.t; save(); Sfx.ui(); render(); }));
+        const lo = st.loadout, tab = st.tab;
+        const mods = lo.mods[tab] || (lo.mods[tab] = {});
+        $('smith-guns').innerHTML = GUNS().map(t => `<button data-t="${t}" class="${t === tab ? 'on' : ''}">${t === lo.primary ? '★ ' : ''}${C().weapons[t].name}</button>`).join('');
+        $('smith-guns').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+            st.tab = b.dataset.t;
+            // Picking a primary to work on also makes it the one carried into zombie mode.
+            if (st.tab !== 'pistol') lo.primary = st.tab;
+            save(); Sfx.ui(); render();
+        }));
+        $('smith-note').textContent = tab === 'pistol'
+            ? 'PvP 开局只有这把手枪，主武器在地图上捡。手枪弹药无限。'
+            : `★ 僵尸模式会额外携带这把主武器。PvP 里捡到同型号的枪不会套用这里的配件。`;
         $('smith-slots').innerHTML = Weapons.SLOTS.map(slot => {
             const opts = Object.entries(C().mods[slot]);
             return `<div class="slot"><label>${C().modSlots[slot]}</label><div class="opts">` +
-                `<button data-s="${slot}" data-m="" class="${!lo.mods[slot] ? 'on' : ''}">无</button>` +
-                opts.map(([id, m]) => `<button data-s="${slot}" data-m="${id}" class="${lo.mods[slot] === id ? 'on' : ''}" title="${m.desc}">${m.name}</button>`).join('') +
-                `</div><div class="desc">${lo.mods[slot] ? C().mods[slot][lo.mods[slot]].desc : ''}</div></div>`;
+                `<button data-s="${slot}" data-m="" class="${!mods[slot] ? 'on' : ''}">无</button>` +
+                opts.map(([id, m]) => `<button data-s="${slot}" data-m="${id}" class="${mods[slot] === id ? 'on' : ''}" title="${m.desc}">${m.name}</button>`).join('') +
+                `</div><div class="desc">${mods[slot] ? C().mods[slot][mods[slot]].desc : ''}</div></div>`;
         }).join('');
         $('smith-slots').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
-            if (b.dataset.m) lo.mods[b.dataset.s] = b.dataset.m; else delete lo.mods[b.dataset.s];
+            if (b.dataset.m) mods[b.dataset.s] = b.dataset.m; else delete mods[b.dataset.s];
             save(); Sfx.ui(); render();
         }));
-        const base = bars(lo.type, {});
-        $('smith-stats').innerHTML = bars(lo.type, lo.mods).map(([name, v, label], i) => {
+        const base = bars(tab, {});
+        $('smith-stats').innerHTML = bars(tab, mods).map(([name, v, label], i) => {
             const d = v - base[i][1], cls = Math.abs(d) < 0.005 ? '' : d > 0 ? 'up' : 'down';
             return `<div class="stat ${cls}"><span>${name}</span><div class="sb"><i style="width:${M.clamp(v, 0.03, 1) * 100}%"></i></div><em>${label}</em></div>`;
         }).join('');

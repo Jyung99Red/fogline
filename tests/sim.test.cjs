@@ -74,6 +74,52 @@ test('running is heard, sneaking is not', () => {
     assert.strictEqual(r.sneak, 0);
 });
 
+test('PvP starts with the pistol only; reloads draw on the reserve; the pistol never runs dry', () => {
+    const r = run(`(() => {
+        const w = Sim.create({ mode: 'ffa', seed: 9, loadout: { primary: 'rifle', mods: {} } }), me = Sim.local(w);
+        const start = { primary: me.weapons[0], cur: me.cur, pistolReserve: Weapons.reserve(me, me.weapons[1]) };
+        for (const u of w.units) if (u !== me) u.alive = false;
+        // Give a rifle with an empty magazine and 10 rounds in reserve, then reload.
+        // Half a magazine of reserve is 14 rifle rounds.
+        me.weapons[0] = Weapons.make('rifle'); me.weapons[0].ammo = 0; me.mags = 0.5; me.cur = 0;
+        const step = inp => { Sim.step(w, 1 / 60, { [me.id]: { mx: 0, mz: 0, aim: 0, ...inp } }); w.events.length = 0; };
+        step({ reload: true });
+        for (let i = 0; i < 200; i++) step({});
+        const afterReload = { mag: me.weapons[0].ammo, reserve: Math.round(me.mags * 1000) / 1000 };
+        // Empty it with no reserve left: pulling the trigger falls back to the pistol.
+        me.weapons[0].ammo = 0;
+        for (let i = 0; i < 30; i++) step({ fire: true });
+        return { start: { hasPrimary: !!start.primary, cur: start.cur, pistolFree: start.pistolReserve === Infinity }, afterReload, cur: me.cur };
+    })()`);
+    assert.deepStrictEqual(r.start, { hasPrimary: false, cur: 1, pistolFree: true });
+    assert.deepStrictEqual(r.afterReload, { mag: 14, reserve: 0 });
+    assert.strictEqual(r.cur, 1);
+});
+
+test('one magazine of ammo is one magazine for any gun; the shotgun loads shell by shell and firing stops it', () => {
+    const r = run(`(() => {
+        const w = Sim.create({ mode: 'ffa', seed: 3 }), me = Sim.local(w);
+        for (const u of w.units) if (u !== me) u.alive = false;
+        me.mags = 1;
+        const per = ['smg', 'rifle', 'shotgun', 'marksman'].map(t => Weapons.reserve(me, Weapons.make(t)) === gameConfig.weapons[t].mag);
+        const step = inp => { const ev = []; Sim.step(w, 1 / 60, { [me.id]: { mx: 0, mz: 0, aim: 0, ...inp } }); ev.push(...w.events); w.events.length = 0; return ev; };
+        me.weapons[0] = Weapons.make('shotgun'); me.weapons[0].ammo = 0; me.cur = 0; me.mags = 1;
+        let shells = 0;
+        const S = gameConfig.weapons.shotgun, steps = Math.ceil((S.reloadStart + S.reload * 2.5) * 60);
+        step({ reload: true });
+        for (let i = 0; i < steps; i++) for (const e of step({})) if (e.t === 'shell') shells++;
+        const loaded = me.weapons[0].ammo, reloading = me.weapons[0].reloadT > 0;
+        let fired = false;
+        for (let i = 0; i < 3; i++) for (const e of step({ fire: true })) if (e.t === 'shot') fired = true;
+        return { per, shells, loaded, reloading, fired, stopped: me.weapons[0].reloadT <= 0 };
+    })()`);
+    assert.deepStrictEqual(r.per, [true, true, true, true]);
+    assert.strictEqual(r.shells, 2);
+    assert.strictEqual(r.loaded, 2);
+    assert.ok(r.reloading, 'still loading after two shells');
+    assert.ok(r.fired && r.stopped, 'firing cuts the reload short');
+});
+
 test('an all-bot PvP match ends with one side standing', () => {
     for (const mode of ['ffa', 'duo']) {
         const r = run(`(() => {

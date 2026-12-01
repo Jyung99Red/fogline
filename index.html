@@ -34,15 +34,21 @@
             <div id="wpn-mods"></div>
             <div id="wpn-name"></div>
             <div id="ammo"><span id="ammo-cur"></span><span id="ammo-max"></span></div>
-            <div id="reload-bar"><i></i></div>
+            <div id="ammo-mags"></div>
             <div id="wpn-alt"></div>
         </div>
         <div id="prompt"></div>
-        <div id="crosshair"><div class="ring"></div><div class="dot"></div><div class="hm"></div></div>
+        <div id="crosshair">
+            <div class="xh" id="xh"></div>
+            <svg id="xh-reload" width="40" height="40" viewBox="0 0 40 40"><circle class="bg" cx="20" cy="20" r="15"></circle><circle class="p" cx="20" cy="20" r="15"></circle></svg>
+            <div class="hm"></div>
+        </div>
+        <div id="lock-hint" hidden>点击画面锁定鼠标 · Esc 暂停 · V 切换视角</div>
         <div id="dmgdir"></div>
         <div id="edges"></div>
         <div id="numbers"></div>
         <button id="btn-pause" class="hud-btn" title="暂停 (Esc)">❚❚</button>
+        <button id="btn-view" class="hud-btn view" title="切换视角 (V)">视角</button>
         <div id="touch" hidden>
             <div id="zone-move" class="tzone"></div>
             <div id="zone-aim" class="tzone"></div>
@@ -51,6 +57,7 @@
             <button id="btn-reload" class="tbtn">换弹</button>
             <button id="btn-swap" class="tbtn">切枪</button>
             <button id="btn-pick" class="tbtn pick" hidden>拾取</button>
+            <button id="btn-fire" class="tbtn fire">开火</button>
         </div>
     </div>
 
@@ -70,16 +77,18 @@
                     <div class="seg" id="diff"><button data-v="easy">简单</button><button data-v="normal">普通</button><button data-v="hard">困难</button></div>
                 </div>
                 <button id="btn-start" class="primary">开始游戏</button>
+                <button id="btn-menu-settings" class="secondary">设置 <small>视角 · 灵敏度 · 准星</small></button>
                 <details class="help">
                     <summary>操作说明</summary>
-                    <p><b>电脑</b>：WASD 移动 · 鼠标瞄准 · 左键射击 · Shift 静步（无脚步声）· R 换弹 · Q/1/2/滚轮 切枪 · E 或右键 拾取武器/配件 · Esc 暂停</p>
-                    <p><b>手机（横屏）</b>：左摇杆移动，轻推为静步 · 右摇杆瞄准，推过外圈自动开火</p>
-                    <p>你只能看到前方视野锥和身边一小圈。看不见的敌人奔跑、开枪会在地上显示波纹并发出方位声音。急救包、护甲和药剂走过即拾取。</p>
+                    <p><b>电脑</b>：WASD 移动 · 鼠标瞄准 · 左键射击 · Shift 静步（无脚步声）· R 换弹 · Q/1/2/滚轮 切枪 · E 或右键 拾取武器/配件 · V 切换俯视角/第一人称 · Esc 暂停</p>
+                    <p><b>手机（横屏）</b>：左摇杆移动，轻推为静步 · 俯视角右摇杆瞄准，推过外圈自动开火 · 第一人称右半屏拖动转视角，按「开火」射击</p>
+                    <p>你只能看到前方视野锥和身边一小圈。看不见的敌人奔跑、开枪会在地上显示波纹并发出方位声音。急救包、护甲、弹匣走过即拾取；一个弹匣装满手上那把枪的一整匣。</p>
                 </details>
             </div>
             <div class="col smith">
-                <h2>改装台 <small>主武器（副武器固定为 P9 手枪）</small></h2>
+                <h2>改装台 <small>每把枪一套配件</small></h2>
                 <div id="smith-guns"></div>
+                <p id="smith-note"></p>
                 <div id="smith-slots"></div>
                 <div id="smith-stats"></div>
             </div>
@@ -89,8 +98,8 @@
     <div id="pause" class="overlay" hidden>
         <div class="panel">
             <h2>暂停</h2>
-            <label class="vol">音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
             <button id="btn-resume" class="primary">继续</button>
+            <button id="btn-pause-settings">设置</button>
             <button id="btn-quit">返回菜单</button>
         </div>
     </div>
@@ -106,6 +115,14 @@
         </div>
     </div>
 
+    <div id="settings" class="overlay" hidden>
+        <div class="panel wide">
+            <h2>设置</h2>
+            <div id="settings-body"></div>
+            <div class="row2"><button id="btn-settings-reset">恢复默认</button><button id="btn-settings-done" class="primary">完成</button></div>
+        </div>
+    </div>
+
     <div id="rotate">请将手机横屏游玩</div>
     <div id="boot">正在加载…</div>
 
@@ -116,8 +133,9 @@
             'game_config.js',
             'core/math.js', 'core/loop.js', 'core/map.js', 'core/weapons.js', 'core/perception.js',
             'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js',
+            'render/rig/weapon_anim.js', 'render/rig/topdown_rig.js', 'render/rig/fps_rig.js', 'render/rig/viewmodel.js',
             'render/vis_shader.js', 'render/world_view.js', 'render/figures.js', 'render/fx.js',
-            'ui/sfx.js', 'ui/input.js', 'ui/hud.js', 'ui/menu.js', 'ui/app.js'
+            'ui/sfx.js', 'ui/settings.js', 'ui/input.js', 'ui/hud.js', 'ui/menu.js', 'ui/app.js'
         ];
         const boot = document.getElementById('boot');
         const fail = msg => { boot.textContent = '加载失败：' + msg; boot.style.color = '#ff8080'; };

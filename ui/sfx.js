@@ -177,6 +177,18 @@ const Sfx = (() => {
         noise(d, t + 0.35, 0.05, { type: 'bandpass', freq: 1800, q: 2, gain: 0.6 });
         noise(d, t + 0.55, 0.04, { type: 'highpass', freq: 3000, gain: 0.5 });
     }
+    function shell() {
+        if (!ready()) return;
+        const t = ctx.currentTime, d = out(undefined, undefined, 0.5);
+        noise(d, t, 0.05, { freq: 1400, q: 2, gain: 0.6 });
+        tone(d, t, 0.06, { freq: 220, to: 120, gain: 0.25 });
+    }
+    function pump() {
+        if (!ready()) return;
+        const t = ctx.currentTime, d = out(undefined, undefined, 0.55);
+        noise(d, t, 0.06, { type: 'highpass', freq: 1800, gain: 0.5 });
+        noise(d, t + 0.12, 0.07, { freq: 1100, q: 1.5, gain: 0.6 });
+    }
     function click() {
         if (!ready()) return;
         const t = ctx.currentTime, d = out(undefined, undefined, 0.4);
@@ -205,5 +217,5 @@ const Sfx = (() => {
         const t = ctx.currentTime, d = out(undefined, undefined, 0.3);
         tone(d, t, 0.05, { freq: 1200, gain: 0.2 });
     }
-    return { unlock, setVolume, setMuted, setListener, gun, step, flesh, armor, hitmark, hurt, explosion, groan, roar, swipe, hiss, spit, reload, click, pickup, horn, alarm, ui };
+    return { unlock, setVolume, setMuted, setListener, gun, step, flesh, armor, hitmark, hurt, explosion, groan, roar, swipe, hiss, spit, reload, shell, pump, click, pickup, horn, alarm, ui };
 })();

@@ -28,8 +28,9 @@ const Sim = (() => {
             id: w.nextId++, kind: 'soldier', team: o.team, name: o.name, isBot: !!o.isBot,
             x: o.x, z: o.z, px: o.x, pz: o.z, vx: 0, vz: 0, r: U.radius, mass: 1,
             aim: Math.atan2(c.z - o.z, c.x - o.x), pa: 0, hp: U.hp, maxHp: U.hp, armor: 0, alive: true,
-            weapons: [o.primary, Weapons.make('pistol')], cur: 0, swapT: 0, heal: 0,
-            buffs: { speed: 0, rage: 0, radar: 0, silent: 0 },
+            // Slot 0 the primary (may be empty), slot 1 the pistol. `ammo` is the reserve by type.
+            weapons: [o.primary || null, o.sidearm || Weapons.make('pistol')], cur: o.primary ? 0 : 1, swapT: 0, heal: 0,
+            mags: o.mags || 0,
             stepAcc: 0, speedNow: 0, sneaking: false, inBush: false, revealT: 0, firing: false,
             stats: { kills: 0, damage: 0 }, lastHitBy: 0, lastHitT: -99, place: 0, seen: new Set(), brain: null
         };
@@ -39,9 +40,13 @@ const Sim = (() => {
         return u;
     }
 
-    function botWeapon(w) {
-        const D = C().bots[w.opts.difficulty || 'normal'];
-        return Weapons.make(w.rng.pick(C().primaries), Weapons.randomMods(w.rng, w.rng.int(D.mods[0], D.mods[1])));
+    const botMods = w => { const D = C().bots[w.opts.difficulty || 'normal']; return Weapons.randomMods(w.rng, w.rng.int(D.mods[0], D.mods[1])); };
+    const botWeapon = w => Weapons.make(w.rng.pick(C().primaries), botMods(w));
+    // The player's saved guns: { primary, mods: { [type]: {slot: id} } }; older saves were { type, mods }.
+    function loadout(w) {
+        const lo = w.opts.loadout || {};
+        if (lo.type) return { primary: lo.type, mods: { [lo.type]: lo.mods || {} } };
+        return { primary: C().weapons[lo.primary] ? lo.primary : 'rifle', mods: lo.mods || {} };
     }
 
     function setupPvp(w) {
@@ -54,12 +59,13 @@ const Sim = (() => {
         } else {
             corners = rng.shuffle([0, 1, 2, 3]); teams = [0, 1, 2, 3];
         }
-        const names = rng.shuffle([...C().botNames]), lo = w.opts.loadout || { type: 'rifle', mods: {} };
+        const names = rng.shuffle([...C().botNames]), lo = loadout(w), armed = C().startWithPrimary[w.mode];
         for (let i = 0; i < 4; i++) {
             const p = spawns[corners[i]], isBot = i > 0;
             addSoldier(w, {
-                team: teams[i], x: p.x, z: p.z, isBot, name: isBot ? names[i] : '你',
-                primary: isBot ? botWeapon(w) : Weapons.make(lo.type, lo.mods)
+                team: teams[i], x: p.x, z: p.z, isBot, name: isBot ? names[i] : '你', mags: C().ammo.start.pvp,
+                primary: !armed ? null : isBot ? botWeapon(w) : Weapons.make(lo.primary, lo.mods[lo.primary]),
+                sidearm: Weapons.make('pistol', isBot ? botMods(w) : lo.mods.pistol)
             });
         }
         w.localId = w.units[0].id;
@@ -68,8 +74,12 @@ const Sim = (() => {
     }
 
     function setupZombie(w) {
-        const c = w.map.center, lo = w.opts.loadout || { type: 'rifle', mods: {} };
-        const u = addSoldier(w, { team: 0, x: c.x, z: c.z + 1.5, isBot: false, name: '你', primary: Weapons.make(lo.type, lo.mods) });
+        const c = w.map.center, lo = loadout(w);
+        const u = addSoldier(w, {
+            team: 0, x: c.x, z: c.z + 1.5, isBot: false, name: '你', mags: C().ammo.start.zombie,
+            primary: C().startWithPrimary.zombie ? Weapons.make(lo.primary, lo.mods[lo.primary]) : null,
+            sidearm: Weapons.make('pistol', lo.mods.pistol)
+        });
         w.localId = u.id;
         spawnLoot(w, C().loot.chance * 0.6);
         w.waves = Zombies.createWaves(w);
@@ -80,16 +90,24 @@ const Sim = (() => {
         const L = C().loot, rng = w.rng, kind = rng.weighted(L.weights);
         if (kind === 'weapon') return { kind: 'weapon', weapon: Weapons.make(rng.pick(C().primaries), Weapons.randomMods(rng, rng.int(L.weaponMods[0], L.weaponMods[1]))), x, z };
         if (kind === 'mod') { const slot = rng.pick(Weapons.SLOTS); return { kind: 'mod', slot, mod: rng.pick(Object.keys(C().mods[slot])), x, z }; }
+        if (kind === 'ammo') return ammoBox(w, x, z);
         return { kind: 'item', item: kind, x, z };
     }
+    const ammoBox = (w, x, z, mags = C().ammo.box) => ({ kind: 'ammo', mags, x, z });
+    const randomGun = w => { const L = C().loot; return Weapons.make(w.rng.pick(C().primaries), Weapons.randomMods(w.rng, w.rng.int(L.weaponMods[0], L.weaponMods[1]))); };
     function spawnLoot(w, chance) {
+        // A few guns are certain in every quarter; the rest of the floor is a weighted draw.
+        const c = w.map.center, sure = new Set();
+        for (let q = 0; q < 4; q++) {
+            const spots = w.map.loot.filter(l => !l.tier && (l.x > c.x ? 1 : 0) + (l.z > c.z ? 2 : 0) === q);
+            for (const l of w.rng.shuffle(spots).slice(0, C().loot.weaponsPerQuarter)) sure.add(l);
+        }
         for (const spot of w.map.loot) {
             if (spot.tier === 1) {
-                const c = C().loot.center;
-                addPickup(w, { kind: 'weapon', weapon: Weapons.make(c.weapon, Weapons.randomMods(w.rng, c.mods)), x: spot.x, z: spot.z });
-                continue;
-            }
-            if (w.rng.chance(chance)) addPickup(w, randomLoot(w, spot.x, spot.z));
+                const cw = C().loot.center;
+                addPickup(w, { kind: 'weapon', weapon: Weapons.make(cw.weapon, Weapons.randomMods(w.rng, cw.mods)), x: spot.x, z: spot.z });
+            } else if (sure.has(spot)) addPickup(w, { kind: 'weapon', weapon: randomGun(w), x: spot.x, z: spot.z });
+            else if (w.rng.chance(chance)) addPickup(w, randomLoot(w, spot.x, spot.z));
         }
     }
     function addPickup(w, p) {
@@ -104,6 +122,7 @@ const Sim = (() => {
     function pickupLabel(p) {
         if (p.kind === 'weapon') return Weapons.label(p.weapon);
         if (p.kind === 'mod') return Weapons.modName(p.slot, p.mod);
+        if (p.kind === 'ammo') return `弹匣 ×${p.mags}`;
         return C().items[p.item].name;
     }
     function useItem(w, u, item) {
@@ -115,10 +134,6 @@ const Sim = (() => {
             case 'armor':
                 if (u.armor >= U.maxArmor) return false;
                 u.armor = Math.min(U.maxArmor, u.armor + I.armor.armor); return true;
-            case 'adrenaline': u.buffs.speed = I.adrenaline.time; return true;
-            case 'rage': u.buffs.rage = I.rage.time; return true;
-            case 'radar': u.buffs.radar = I.radar.time; return true;
-            case 'silent': u.buffs.silent = I.silent.time; return true;
         }
         return false;
     }
@@ -126,8 +141,17 @@ const Sim = (() => {
         const R = C().unit.pickupRadius;
         for (let i = w.pickups.length - 1; i >= 0; i--) {
             const p = w.pickups[i];
-            if (p.kind !== 'item' || Math.abs(p.x - u.x) > R || Math.abs(p.z - u.z) > R) continue;
-            if (Math.hypot(p.x - u.x, p.z - u.z) > R || !useItem(w, u, p.item)) continue;
+            if ((p.kind !== 'item' && p.kind !== 'ammo') || Math.abs(p.x - u.x) > R || Math.abs(p.z - u.z) > R || Math.hypot(p.x - u.x, p.z - u.z) > R) continue;
+            if (p.kind === 'ammo') {
+                // Take what fits; the rest stays on the floor.
+                const take = Math.min(p.mags, Math.floor(C().ammo.max - u.mags + 1e-6));
+                if (take <= 0) continue;
+                u.mags += take; p.mags -= take;
+                w.events.push({ t: 'pickup', id: u.id, kind: 'ammo', label: `弹匣 ×${take}`, x: p.x, z: p.z });
+                if (p.mags <= 0) w.pickups.splice(i, 1);
+                continue;
+            }
+            if (!useItem(w, u, p.item)) continue;
             w.pickups.splice(i, 1);
             w.events.push({ t: 'pickup', id: u.id, kind: 'item', item: p.item, label: pickupLabel(p), x: p.x, z: p.z });
         }
@@ -136,7 +160,7 @@ const Sim = (() => {
     function nearestInteract(w, u) {
         let best = null, bd = C().unit.interactRadius;
         for (const p of w.pickups) {
-            if (p.kind === 'item') continue;
+            if (p.kind !== 'weapon' && p.kind !== 'mod') continue;
             const d = Math.hypot(p.x - u.x, p.z - u.z);
             if (d < bd) { bd = d; best = p; }
         }
@@ -147,12 +171,19 @@ const Sim = (() => {
         if (!p) return;
         removePickup(w, p);
         if (p.kind === 'weapon') {
-            const old = u.weapons[0];
-            old.reloadT = 0;
-            u.weapons[0] = p.weapon; u.cur = 0; u.swapT = C().unit.swapTime;
-            addPickup(w, { kind: 'weapon', weapon: old, x: u.x, z: u.z });
+            const old = u.weapons[0], gun = p.weapon;
+            u.weapons[u.cur].reloadT = 0;
+            u.weapons[0] = gun; u.cur = 0; u.swapT = C().unit.swapTime;
+            if (old) addPickup(w, { kind: 'weapon', weapon: old, x: u.x, z: u.z });
+            // The first hand to pick a gun up also gets some rounds for it.
+            if (!gun.bonusTaken && !gun.s.free) {
+                gun.bonusTaken = true;
+                u.mags = Math.min(C().ammo.max, u.mags + C().ammo.withWeapon);
+            }
+            w.events.push({ t: 'swap', id: u.id, time: C().unit.swapTime });
         } else {
-            const wpn = u.weapons[0], prev = wpn.mods[p.slot];
+            // An attachment goes on the gun in hand; whatever it replaces drops.
+            const wpn = u.weapons[u.cur], prev = wpn.mods[p.slot];
             wpn.mods[p.slot] = p.mod; Weapons.recompute(wpn);
             if (prev) addPickup(w, { kind: 'mod', slot: p.slot, mod: prev, x: u.x, z: u.z });
         }
@@ -186,8 +217,7 @@ const Sim = (() => {
     }
 
     function stepSoldier(w, u, inp, dt) {
-        const U = C().unit, I = C().items, b = u.buffs;
-        for (const k in b) if (b[k] > 0) b[k] = Math.max(0, b[k] - dt);
+        const U = C().unit;
         u.revealT = Math.max(0, u.revealT - dt);
         if (u.heal > 0) {
             const h = Math.min(u.heal, U.healRate * dt);
@@ -198,8 +228,7 @@ const Sim = (() => {
         // Movement: a small push of the stick, or the sneak key, walks silently.
         const mx = inp.mx || 0, mz = inp.mz || 0, ml = Math.min(1, Math.hypot(mx, mz)), moving = ml > 0.08;
         const sneak = moving && (inp.sneak || ml < U.sneakStick);
-        let speed = moving ? (sneak ? U.sneakSpeed : U.runSpeed) : 0;
-        if (b.speed > 0) speed *= I.adrenaline.speedMul;
+        const speed = moving ? (sneak ? U.sneakSpeed : U.runSpeed) : 0;
         const len = Math.hypot(mx, mz) || 1;
         const tvx = moving ? (mx / len) * speed : 0, tvz = moving ? (mz / len) * speed : 0;
         const ax = tvx - u.vx, az = tvz - u.vz, al = Math.hypot(ax, az), maxA = U.accel * dt;
@@ -212,7 +241,7 @@ const Sim = (() => {
         u.stepAcc += sp * dt;
         if (u.stepAcc >= U.stride) {
             u.stepAcc -= U.stride;
-            if (sp > U.sneakSpeed * 1.12 && !(b.silent > 0)) Perception.noise(w, u, 'step', C().hearing.stepRange);
+            if (sp > U.sneakSpeed * 1.12) Perception.noise(w, u, 'step', C().hearing.stepRange);
             else w.events.push({ t: 'quietStep', id: u.id, x: u.x, z: u.z });
         }
         if (inp.aim !== null && inp.aim !== undefined && Number.isFinite(inp.aim)) u.aim = M.wrap(inp.aim);
@@ -224,27 +253,60 @@ const Sim = (() => {
         wpn.bloom = Math.max(0, wpn.bloom - s.bloomRecover * dt);
         if (wpn.reloadT > 0) {
             wpn.reloadT -= dt;
-            if (wpn.reloadT <= 0) { wpn.reloadT = 0; wpn.ammo = s.mag; w.events.push({ t: 'reloaded', id: u.id }); }
+            if (wpn.reloadT <= 0) {
+                if (s.shell) {
+                    // Shell by shell: after getting ready, each step loads one, while there are shells and room.
+                    if (wpn.reloadStage === 'shell' && Weapons.reserve(u, wpn) > 0) {
+                        wpn.ammo++; Weapons.spend(u, wpn, 1);
+                        w.events.push({ t: 'shell', id: u.id });
+                    }
+                    if (wpn.ammo < s.mag && Weapons.reserve(u, wpn) > 0) { wpn.reloadT = s.reload; wpn.reloadStage = 'shell'; }
+                    else { wpn.reloadT = 0; w.events.push({ t: 'reloaded', id: u.id }); }
+                } else {
+                    // Load what the reserve allows.
+                    const take = Math.min(s.mag - wpn.ammo, Weapons.reserve(u, wpn));
+                    wpn.reloadT = 0; wpn.ammo += take; Weapons.spend(u, wpn, take);
+                    w.events.push({ t: 'reloaded', id: u.id });
+                }
+            }
         }
-        if (inp.swap) {
-            wpn.reloadT = 0;
-            u.cur = 1 - u.cur; u.swapT = U.swapTime;
-            w.events.push({ t: 'swap', id: u.id });
-        } else {
-            if (inp.reload && wpn.reloadT <= 0 && wpn.ammo < s.mag) startReload(w, u, wpn);
+        const other = u.weapons[1 - u.cur];
+        if (inp.swap && other) swapTo(w, u, 1 - u.cur);
+        else {
+            if (inp.reload && wpn.reloadT <= 0 && wpn.ammo < s.mag && Weapons.reserve(u, wpn) > 0) startReload(w, u, wpn);
             u.firing = false;
+            // A shell-by-shell reload stops when you fire with a shell in.
+            if (inp.fire && s.shell && wpn.reloadT > 0 && wpn.ammo > 0) { wpn.reloadT = 0; w.events.push({ t: 'reloaded', id: u.id, cut: true }); }
             if (inp.fire && u.swapT <= 0 && wpn.reloadT <= 0 && wpn.cd <= 0) {
                 if (wpn.ammo > 0) fire(w, u, wpn);
-                else { startReload(w, u, wpn); w.events.push({ t: 'empty', id: u.id }); }
+                else if (Weapons.reserve(u, wpn) > 0) { startReload(w, u, wpn); w.events.push({ t: 'empty', id: u.id }); }
+                else {
+                    // Dry: click, then fall back to the other gun if it can still shoot.
+                    wpn.cd = 0.35;
+                    w.events.push({ t: 'empty', id: u.id, dry: true });
+                    if (Weapons.usable(u, other)) swapTo(w, u, 1 - u.cur);
+                }
             }
         }
         if (inp.interact) interact(w, u);
         autoPickup(w, u);
     }
 
+    function swapTo(w, u, slot) {
+        u.weapons[u.cur].reloadT = 0;
+        u.cur = slot; u.swapT = C().unit.swapTime;
+        w.events.push({ t: 'swap', id: u.id, time: C().unit.swapTime });
+    }
     function startReload(w, u, wpn) {
-        wpn.reloadT = wpn.s.reload;
-        w.events.push({ t: 'reload', id: u.id, time: wpn.s.reload });
+        const s = wpn.s;
+        if (s.shell) {
+            wpn.reloadT = s.reloadStart; wpn.reloadStage = 'start';
+            const shells = Math.min(s.mag - wpn.ammo, Weapons.reserve(u, wpn));
+            w.events.push({ t: 'reload', id: u.id, shell: true, time: s.reloadStart + shells * s.reload });
+        } else {
+            wpn.reloadT = s.reload;
+            w.events.push({ t: 'reload', id: u.id, time: s.reload });
+        }
     }
 
     function fire(w, u, wpn) {
@@ -252,7 +314,7 @@ const Sim = (() => {
         wpn.ammo--; wpn.cd = s.interval; u.firing = true;
         const moving = Math.min(1, u.speedNow / U.runSpeed);
         const spread = s.spread + s.moveSpread * moving + wpn.bloom;
-        const dmg = s.dmg * (u.buffs.rage > 0 ? C().items.rage.dmgMul : 1);
+        const dmg = s.dmg, first = w.nextId;
         for (let i = 0; i < s.pellets; i++) {
             const a = s.pellets > 1
                 ? u.aim + ((i + 0.5) / s.pellets - 0.5) * 2 * spread + rng.gauss() * spread * 0.15
@@ -268,7 +330,7 @@ const Sim = (() => {
         if (s.selfKnock) { u.vx -= Math.cos(u.aim) * s.selfKnock; u.vz -= Math.sin(u.aim) * s.selfKnock; }
         if (!s.suppressed) u.revealT = C().vision.shotReveal;
         Perception.noise(w, u, s.suppressed ? 'shotQuiet' : 'shot', s.noise);
-        w.events.push({ t: 'shot', id: u.id, x: u.x, z: u.z, aim: u.aim, weapon: s.type, sound: s.sound, suppressed: s.suppressed, shake: s.shake, kick: s.kick, len: s.len });
+        w.events.push({ t: 'shot', id: u.id, x: u.x, z: u.z, aim: u.aim, weapon: s.type, sound: s.sound, suppressed: s.suppressed, shake: s.shake, kick: s.kick, len: s.len, first, count: s.pellets });
     }
 
     function stepBullets(w, dt) {
@@ -302,7 +364,7 @@ const Sim = (() => {
             }
             if (wallD < move) {
                 b.x += b.dx * wallD; b.z += b.dz * wallD;
-                w.events.push({ t: 'impact', x: b.x, z: b.z, nx, nz, kind: b.kind, tile: GameMap.at(map, GameMap.hit.ix, GameMap.hit.iz) });
+                w.events.push({ t: 'impact', x: b.x, z: b.z, nx, nz, kind: b.kind, owner: b.owner, tile: GameMap.at(map, GameMap.hit.ix, GameMap.hit.iz) });
                 w.bullets.splice(i, 1);
                 continue;
             }
@@ -361,7 +423,8 @@ const Sim = (() => {
             t.place = teams.has(t.team) ? 0 : teams.size + 1;
             for (const u of w.units) if (u.kind === 'soldier' && u.team === t.team && !u.alive && !u.place) u.place = t.place;
             // What the fallen carried is left on the floor.
-            addPickup(w, { kind: 'weapon', weapon: t.weapons[0], x: t.x, z: t.z });
+            if (t.weapons[0]) addPickup(w, { kind: 'weapon', weapon: t.weapons[0], x: t.x, z: t.z });
+            addPickup(w, ammoBox(w, t.x + w.rng.range(-0.6, 0.6), t.z + w.rng.range(-0.6, 0.6), Math.max(1, Math.floor(t.mags))));
             if (w.rng.chance(0.6)) addPickup(w, { kind: 'item', item: w.rng.chance(0.5) ? 'medkit' : 'armor', x: t.x + w.rng.range(-0.7, 0.7), z: t.z + w.rng.range(-0.7, 0.7) });
         } else Zombies.onDeath(w, t, o);
     }
@@ -421,5 +484,5 @@ const Sim = (() => {
         w.events.push({ t: 'over', result });
     }
 
-    return { create, step, unit, local, damage, explode, addPickup, randomLoot, nearestInteract, pickupLabel, IDLE };
+    return { create, step, unit, local, damage, explode, addPickup, randomLoot, ammoBox, nearestInteract, pickupLabel, IDLE };
 })();

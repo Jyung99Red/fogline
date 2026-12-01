@@ -4,8 +4,8 @@
     {
       "name": "fogline",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8430", "--bind", "127.0.0.1"],
-      "port": 8430
+      "runtimeArgs": ["-m", "http.server", "8440", "--bind", "127.0.0.1"],
+      "port": 8440
     }
   ]
 }

@@ -84,10 +84,11 @@ const Zombies = (() => {
         const spots = w.map.loot.filter(l => !l.tier).map(l => ({ l, d: Math.hypot(l.x - me.x, l.z - me.z) }))
             .filter(o => o.d > 4).sort((a, b) => a.d - b.d).slice(0, C().waves.supplyDrops + 2);
         w.rng.shuffle(spots);
-        for (const { l } of spots.slice(0, C().waves.supplyDrops)) {
-            const p = Sim.addPickup(w, Sim.randomLoot(w, l.x, l.z));
+        // Every drop holds ammunition; the rest are a draw from the loot table.
+        spots.slice(0, C().waves.supplyDrops).forEach(({ l }, i) => {
+            const p = Sim.addPickup(w, i === 0 ? Sim.ammoBox(w, l.x, l.z, C().ammo.box * 2) : Sim.randomLoot(w, l.x, l.z));
             w.events.push({ t: 'supply', x: p.x, z: p.z });
-        }
+        });
     }
 
     function spawn(w, type, x, z) {
@@ -274,7 +275,8 @@ const Zombies = (() => {
             u.exploded = true;
             Sim.explode(w, u.x, u.z, Z.blastRadius, Z.blastDmg, Z.blastKnock, src && src.kind === 'soldier' ? src.id : u.id);
         }
-        if (w.rng.chance(C().waves.dropChance)) Sim.addPickup(w, Sim.randomLoot(w, u.x, u.z));
+        if (w.rng.chance(C().waves.ammoDropChance)) Sim.addPickup(w, Sim.ammoBox(w, u.x, u.z, 1));
+        else if (w.rng.chance(C().waves.dropChance)) Sim.addPickup(w, Sim.randomLoot(w, u.x, u.z));
     }
 
     return { createWaves, waveStep, step, onHit, onDeath, spawn };

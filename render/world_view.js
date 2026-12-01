@@ -4,11 +4,12 @@
 // writes it.
 const WorldView = (() => {
     const C = () => gameConfig;
-    let renderer, scene, camera, mapGroup = null, n = 64;
+    let renderer, scene, mapGroup = null, n = 64;
+    // Two cameras and their rigs: top-down and first person. `mode` picks one.
+    let topCam, fpsCam, top, fps, viewmodel, mode = 'top', fog = null;
     let visRT, visScene, visCam, fans = [];
     let bushMat, zoneWall, zoneNext, zoneMat;
     const pickupViews = new Map();
-    const cam = { x: 32, z: 32, trauma: 0, kx: 0, kz: 0, t: 0, ready: false };
     const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), tmpV = new THREE.Vector3();
     const mobile = matchMedia('(pointer: coarse)').matches;
 
@@ -17,7 +18,12 @@ const WorldView = (() => {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
         scene = new THREE.Scene();
         scene.background = new THREE.Color(0x06080b);
-        camera = new THREE.PerspectiveCamera(C().camera.fov, 1, 1, 220);
+        topCam = new THREE.PerspectiveCamera(C().camera.fov, 1, 1, 220);
+        fpsCam = new THREE.PerspectiveCamera(C().fps.fov, 1, 0.05, 160);
+        top = TopDownRig.create(topCam, C().camera);
+        fps = FpsRig.create(fpsCam, C().fps);
+        viewmodel = Viewmodel.create(renderer, { makeGun: (type, mods) => Figures.gunModel(type, mods, { plain: true }) });
+        fog = new THREE.Fog(0x06080b, C().fps.fogNear, C().fps.fogFar);
         scene.add(new THREE.HemisphereLight(0xc8d8ff, 0x3a3228, 1.25));
         const sun = new THREE.DirectionalLight(0xfff4e0, 1.7);
         sun.position.set(-0.45, 1, 0.3); scene.add(sun);
@@ -35,7 +41,7 @@ const WorldView = (() => {
     function resize() {
         const w = window.innerWidth, h = window.innerHeight;
         renderer.setSize(w, h, false);
-        camera.aspect = w / h; camera.updateProjectionMatrix();
+        for (const c of [topCam, fpsCam]) { c.aspect = w / h; c.updateProjectionMatrix(); }
     }
 
     // ---- the arena ----
@@ -76,7 +82,7 @@ const WorldView = (() => {
         zoneNext = new THREE.Mesh(new THREE.RingGeometry(0.985, 1, 160), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
         zoneNext.rotation.x = -Math.PI / 2; zoneNext.position.set(n / 2, 0.05, n / 2); zoneNext.visible = false;
         mapGroup.add(zoneNext);
-        cam.ready = false;
+        top.snap();
     }
 
     // Painted floor, one texel block per tile.
@@ -255,7 +261,7 @@ const WorldView = (() => {
 
     // ---- pick-ups ----
     const TIER = [0x9aa3ad, 0x5ad16a, 0x4aa3ff, 0xb46cff];
-    const ITEM_COLOR = { medkit: 0x5ee07a, armor: 0x4aa3ff, adrenaline: 0xffd84a, rage: 0xff5a4a, radar: 0x4ae8ff, silent: 0xb46cff };
+    const ITEM_COLOR = { medkit: 0x5ee07a, armor: 0x4aa3ff };
     function pickupView(p) {
         const g = new THREE.Group(), body = new THREE.Group();
         g.add(body);
@@ -264,6 +270,11 @@ const WorldView = (() => {
             const gun = Figures.gunModel(p.weapon.type, p.weapon.mods);
             gun.scale.setScalar(1.35); gun.position.x = -0.5; gun.rotation.z = 0.1;
             body.add(gun); glow = TIER[p.weapon.s.tier] || TIER[0];
+        } else if (p.kind === 'ammo') {
+            // A small crate with magazines on top.
+            body.add(Figures.box(0.42, 0.24, 0.3, 0x55603c));
+            for (let i = 0; i < Math.min(3, p.mags); i++) body.add(Figures.box(0.08, 0.14, 0.18, 0xd4a84a, -0.12 + i * 0.12, 0.17, 0));
+            glow = 0xffc24a;
         } else if (p.kind === 'mod') {
             body.add(Figures.box(0.32, 0.22, 0.32, 0xd8892e)); body.add(Figures.box(0.18, 0.06, 0.36, 0x3a3f48, 0, 0.12, 0));
             glow = 0xff9a3a;
@@ -293,26 +304,29 @@ const WorldView = (() => {
         for (const [id, v] of pickupViews) if (!live.has(id)) { scene.remove(v.group); pickupViews.delete(id); }
     }
 
-    // ---- camera ----
-    function addTrauma(x) { cam.trauma = Math.min(C().camera.maxTrauma, cam.trauma + x); }
-    function kick(dx, dz, amount) { cam.kx -= dx * amount; cam.kz -= dz * amount; }
-    function updateCamera(fx, fz, aim, dt, aimDist = 1) {
-        const K = C().camera;
-        const ax = fx + Math.cos(aim) * K.lookAhead * aimDist, az = fz + Math.sin(aim) * K.lookAhead * aimDist;
-        if (!cam.ready) { cam.x = ax; cam.z = az; cam.ready = true; }
-        const k = M.damp(K.follow, dt);
-        cam.x += (ax - cam.x) * k; cam.z += (az - cam.z) * k;
-        cam.t += dt;
-        cam.trauma = Math.max(0, cam.trauma - K.traumaDecay * dt);
-        const s = cam.trauma * cam.trauma, t = cam.t * 31;
-        const sx = s * K.shakeMove * (Math.sin(t * 1.13) + Math.sin(t * 2.71) * 0.5), sz = s * K.shakeMove * (Math.sin(t * 1.37 + 2) + Math.sin(t * 2.33) * 0.5);
-        const kk = M.damp(18, dt); cam.kx -= cam.kx * kk; cam.kz -= cam.kz * kk;
-        const D = K.halfWidth / (Math.tan((K.fov / 2) * M.DEG) * Math.max(0.6, camera.aspect));
-        const tilt = K.tilt * M.DEG, px = cam.x + sx + cam.kx, pz = cam.z + sz + cam.kz;
-        camera.fov = K.fov; camera.updateProjectionMatrix();
-        camera.position.set(px, D * Math.cos(tilt), pz + D * Math.sin(tilt));
-        camera.lookAt(px, 0, pz);
-        camera.rotateZ(s * K.shakeRoll * Math.sin(t * 1.9) * 10);
+    // ---- cameras ----
+    // 'top' or 'fps'. First person adds fog and the view model.
+    function setMode(m) {
+        mode = m === 'fps' ? 'fps' : 'top';
+        scene.fog = mode === 'fps' ? fog : null;
+        top.snap();
+    }
+    function addTrauma(x) { (mode === 'fps' ? fps : top).addTrauma(x); }
+    // A world point `dist` metres out along the screen ray through the view model's muzzle:
+    // where first-person tracers should start so they leave the barrel on screen.
+    function fpsMuzzleWorld(dist = 0.9) {
+        const n = viewmodel.muzzleNdc();
+        fpsCam.updateMatrixWorld();
+        tmpV.set(n.x, n.y, 0.5).unproject(fpsCam).sub(fpsCam.position).normalize();
+        return { x: fpsCam.position.x + tmpV.x * dist, y: fpsCam.position.y + tmpV.y * dist, z: fpsCam.position.z + tmpV.z * dist };
+    }
+    function kick(dx, dz, amount) { if (mode === 'top') top.kick(dx, dz, amount); }
+    // Top-down: follow (fx, fz) leading the aim; `over` may set follow/lookAhead/halfWidth.
+    function updateTop(fx, fz, aim, dt, aimDist = 1, over) { top.update(fx, fz, aim, aimDist, dt, over); }
+    // First person: eye over (x, z); speed01 for bob; kick from the weapon pose.
+    function updateFps(x, z, dt, speed01, kick) {
+        fps.options.fov = C().fps.fov;
+        fps.update(x, z, dt, speed01, kick);
     }
 
     function render(world, dt) {
@@ -320,31 +334,30 @@ const WorldView = (() => {
         VisShader.uniforms.uDark.value = C().vision.darkness;
         updateZone(world);
         updatePickups(world, VisShader.uniforms.uTime.value);
-        renderer.render(scene, camera);
+        renderer.render(scene, mode === 'fps' ? fpsCam : topCam);
+        if (mode === 'fps') viewmodel.render();
     }
     function setBushFade(inside) { if (bushMat) bushMat.opacity = inside ? 0.45 : 1; }
 
     // World point -> CSS pixels.
     function project(x, y, z) {
-        tmpV.set(x, y, z).project(camera);
+        tmpV.set(x, y, z).project(mode === 'fps' ? fpsCam : topCam);
         return { x: (tmpV.x * 0.5 + 0.5) * window.innerWidth, y: (-tmpV.y * 0.5 + 0.5) * window.innerHeight, front: tmpV.z < 1 };
     }
     // CSS pixels -> point on the horizontal plane at height y.
     function screenToGround(px, py, y = 0) {
         ndc.set((px / window.innerWidth) * 2 - 1, -(py / window.innerHeight) * 2 + 1);
-        raycaster.setFromCamera(ndc, camera);
+        raycaster.setFromCamera(ndc, topCam);
         plane.constant = -y;
         const p = raycaster.ray.intersectPlane(plane, tmpV);
         return p ? { x: p.x, z: p.z } : null;
     }
     // Metres per CSS pixel at the focus point (for the crosshair's spread ring).
-    function metresPerPixel() {
-        const K = C().camera, D = K.halfWidth / (Math.tan((K.fov / 2) * M.DEG) * Math.max(0.6, camera.aspect));
-        return (2 * D * Math.tan((K.fov / 2) * M.DEG)) / window.innerHeight;
-    }
+    function metresPerPixel() { return top.metresPerPixel(window.innerHeight); }
 
     return {
-        init, buildMap, renderVision, updateCamera, render, addTrauma, kick, project, screenToGround, metresPerPixel, setBushFade,
-        get scene() { return scene; }, get camera() { return camera; }, get renderer() { return renderer; }
+        init, buildMap, renderVision, setMode, updateTop, updateFps, render, addTrauma, kick, project, screenToGround, metresPerPixel, setBushFade, fpsMuzzleWorld,
+        get scene() { return scene; }, get camera() { return mode === 'fps' ? fpsCam : topCam; }, get renderer() { return renderer; },
+        get mode() { return mode; }, get top() { return top; }, get fps() { return fps; }, get viewmodel() { return viewmodel; }
     };
 })();

@@ -1,34 +1,41 @@
-// The heads-up display: health and armour, weapon and ammo, buffs, zone
-// or wave status, minimap, kill feed, announcements, hit markers, damage
-// numbers, the direction of damage taken and of noises off screen.
+// The heads-up display: health and armour, weapon and ammo, healing, zone
+// or wave status, minimap, kill feed, announcements, the crosshair (with a
+// reload ring), hit markers, damage numbers, the direction of damage taken
+// and of noises off screen. Works for both views: `view` in update() says
+// which, and directions are measured from the screen centre in first person.
 const Hud = (() => {
     const C = () => gameConfig;
     const $ = id => document.getElementById(id);
     const cache = {};
-    let els = null, mini = null, miniBase = null, pings = [], world = null;
+    let els = null, mini = null, miniBase = null, pings = [];
     const numbers = [], dirs = [], edges = [];
     let hmT = 0, hmKill = false, announceT = 0, toastT = 0, hurtT = 0, frame = 0;
+    const RING = 2 * Math.PI * 15; // reload ring circumference (r = 15)
 
     function init() {
         els = {
             hud: $('hud'), mode: $('mode-line'), zone: $('zone-line'), feed: $('killfeed'), annBig: document.querySelector('#announce .big'), annSmall: document.querySelector('#announce .small'),
             announce: $('announce'), hp: document.querySelector('.bar.hp i'), hpGhost: document.querySelector('.bar.hp b'), hpText: document.querySelector('.bar.hp span'),
             armor: document.querySelector('.bar.armor i'), armorWrap: document.querySelector('.bar.armor'), buffs: $('buffs'), noise: $('noise-ind'),
-            wName: $('wpn-name'), wMods: $('wpn-mods'), ammoCur: $('ammo-cur'), ammoMax: $('ammo-max'), reload: document.querySelector('#reload-bar i'), reloadWrap: $('reload-bar'), alt: $('wpn-alt'),
-            prompt: $('prompt'), pick: $('btn-pick'), cross: $('crosshair'), ring: document.querySelector('#crosshair .ring'), hm: document.querySelector('#crosshair .hm'),
-            vignette: $('vignette'), hurt: $('hurtflash'), toast: $('toast')
+            wName: $('wpn-name'), wMods: $('wpn-mods'), ammoCur: $('ammo-cur'), ammoMax: $('ammo-max'), ammoMags: $('ammo-mags'), alt: $('wpn-alt'),
+            prompt: $('prompt'), pick: $('btn-pick'), cross: $('crosshair'), xh: $('xh'), reloadRing: document.querySelector('#xh-reload circle.p'), hm: document.querySelector('#crosshair .hm'),
+            vignette: $('vignette'), hurt: $('hurtflash'), toast: $('toast'), lockHint: $('lock-hint')
         };
+        els.xh.innerHTML = Settings.crosshairHtml();
+        els.reloadRing.style.strokeDasharray = `${RING}`;
         mini = $('minimap').getContext('2d');
         for (let i = 0; i < 24; i++) { const d = document.createElement('div'); d.className = 'num'; $('numbers').appendChild(d); numbers.push({ el: d, t: 0 }); }
         for (let i = 0; i < 6; i++) { const d = document.createElement('div'); d.className = 'dmgdir'; $('dmgdir').appendChild(d); dirs.push({ el: d, t: 0, a: 0 }); }
         for (let i = 0; i < 10; i++) { const d = document.createElement('div'); d.className = 'edge'; $('edges').appendChild(d); edges.push({ el: d, t: 0, x: 0, z: 0 }); }
+        restyle();
     }
+    // Crosshair look from the settings.
+    function restyle() { if (els) Settings.styleCrosshair(els.xh); }
     function text(el, key, value) { if (cache[key] !== value) { cache[key] = value; el.textContent = value; } }
     function style(el, key, prop, value) { const k = key + prop; if (cache[k] !== value) { cache[k] = value; el.style[prop] = value; } }
     function show(on) { els.hud.hidden = !on; }
 
     function reset(w) {
-        world = w;
         for (const k in cache) delete cache[k];
         els.feed.innerHTML = ''; pings = [];
         for (const n of numbers) { n.t = 0; n.el.style.opacity = 0; }
@@ -86,42 +93,43 @@ const Hud = (() => {
     }
     function ping(x, z, kind) { pings.push({ x, z, kind, t: kind === 'supply' ? 6 : 1.6 }); }
 
-    const BUFF = { speed: ['加速', '#ffd84a'], rage: ['狂暴', '#ff5a4a'], radar: ['雷达', '#4ae8ff'], silent: ['静音', '#b46cff'] };
     const PING = { step: '#ffa040', shot: '#ff4040', shotQuiet: '#ff9a9a', zstep: '#9cff6a', groan: '#7cff4a', blast: '#ff9a40', supply: '#ffe066' };
 
-    // Per frame. `view` is the soldier the screen follows, `me` the local one.
-    function update(dt, w, view, me, visibleIds) {
+    // Per frame. `v`: the soldier the screen follows, `me` the local one.
+    // view: { fps, yaw, fov (vertical, radians) }.
+    function update(dt, w, v, me, visibleIds, view) {
         frame++;
         const u = me;
-        // Health, armour, buffs.
+        // Health, armour, healing.
         style(els.hp, 'hp', 'width', `${(u.hp / u.maxHp) * 100}%`);
         style(els.hpGhost, 'hpg', 'width', `${(Math.min(u.maxHp, u.hp + u.heal) / u.maxHp) * 100}%`);
         text(els.hpText, 'hpt', String(Math.ceil(u.hp)));
         style(els.armor, 'ar', 'width', `${(u.armor / C().unit.maxArmor) * 100}%`);
         style(els.armorWrap, 'arw', 'opacity', u.armor > 0 ? '1' : '0.35');
-        const buffs = Object.entries(u.buffs).filter(([, t]) => t > 0).map(([k, t]) => `<span style="--c:${BUFF[k][1]}">${BUFF[k][0]} ${Math.ceil(t)}</span>`).join('') + (u.heal > 0 ? '<span style="--c:#5ee07a">治疗中</span>' : '');
+        const buffs = u.heal > 0 ? '<span style="--c:#5ee07a">治疗中</span>' : '';
         if (cache.buffs !== buffs) { cache.buffs = buffs; els.buffs.innerHTML = buffs; }
-        const loud = u.alive && u.speedNow > C().unit.sneakSpeed * 1.12 && !(u.buffs.silent > 0);
-        const nz = !u.alive ? '' : loud ? '● 奔跑 · 脚步可被听见' : u.speedNow > 0.3 ? '○ 静步 · 无声' : '';
-        text(els.noise, 'noise', nz);
+        const loud = u.alive && u.speedNow > C().unit.sneakSpeed * 1.12;
+        text(els.noise, 'noise', !u.alive ? '' : loud ? '● 奔跑 · 脚步可被听见' : u.speedNow > 0.3 ? '○ 静步 · 无声' : '');
         els.noise.className = loud ? 'loud' : 'quiet';
 
-        // Weapon.
-        const wpn = u.weapons[u.cur], s = wpn.s;
+        // Weapon: magazine / reserve.
+        const wpn = u.weapons[u.cur], s = wpn.s, res = Weapons.reserve(u, wpn);
         text(els.wName, 'wn', s.name);
         const mods = Weapons.SLOTS.filter(k => wpn.mods[k]).map(k => `<i>${Weapons.modShort(k, wpn.mods[k])}</i>`).join('');
         if (cache.wm !== mods) { cache.wm = mods; els.wMods.innerHTML = mods; }
         text(els.ammoCur, 'ac', String(wpn.ammo));
-        text(els.ammoMax, 'am', `/ ${s.mag}`);
+        text(els.ammoMax, 'am', res === Infinity ? '/ ∞' : `/ ${res}`);
         els.ammoCur.classList.toggle('low', wpn.ammo <= Math.ceil(s.mag * 0.25));
-        style(els.reloadWrap, 'rw', 'opacity', wpn.reloadT > 0 ? '1' : '0');
-        if (wpn.reloadT > 0) style(els.reload, 'rl', 'width', `${(1 - wpn.reloadT / s.reload) * 100}%`);
+        els.ammoMax.classList.toggle('low', res !== Infinity && res < s.mag);
+        // Reserve magazines: one fills the standard magazine of whichever gun is in hand.
+        text(els.ammoMags, 'amg', s.free ? '' : `备用弹匣 ${(Math.floor(u.mags * 10 + 1e-6) / 10).toFixed(1)}`);
         const other = u.weapons[1 - u.cur];
-        text(els.alt, 'alt', `${Input.touch ? '' : u.cur === 0 ? '[2] ' : '[1] '}${other.s.short} ${other.ammo}/${other.s.mag}`);
+        const key = Input.touch ? '' : u.cur === 0 ? '[2] ' : '[1] ';
+        text(els.alt, 'alt', other ? `${key}${other.s.short} ${other.ammo}${Weapons.reserve(u, other) === Infinity ? '' : ' / ' + Weapons.reserve(u, other)}` : '主武器：空（地上捡）');
 
         // Pick-up prompt.
         const p = u.alive ? Sim.nearestInteract(w, u) : null;
-        const pt = p ? `${Input.touch ? '' : '[E] '}拾取 ${Sim.pickupLabel(p)}${p.kind === 'weapon' ? '（替换主武器）' : p.kind === 'mod' ? `（${C().modSlots[p.slot]}）` : ''}` : '';
+        const pt = p ? `${Input.touch ? '' : '[E] '}拾取 ${Sim.pickupLabel(p)}${p.kind === 'weapon' ? (u.weapons[0] ? '（替换主武器）' : '（主武器）') : p.kind === 'mod' ? `（装到 ${s.short} · ${C().modSlots[p.slot]}）` : ''}` : '';
         text(els.prompt, 'pr', pt);
         els.pick.hidden = !p;
 
@@ -129,8 +137,7 @@ const Hud = (() => {
         if (w.zone) {
             const z = w.zone, alive = new Set(w.units.filter(x => x.kind === 'soldier' && x.alive).map(x => x.team)).size;
             text(els.mode, 'ml', `${w.mode === 'duo' ? '存活队伍' : '存活'} ${alive}  ·  击杀 ${u.stats.kills}`);
-            const zt = z.state === 'wait' ? `安全区 ${Math.ceil(z.t)} 秒后收缩` : z.state === 'shrink' ? '安全区收缩中' : '安全区已闭合';
-            text(els.zone, 'zl', zt);
+            text(els.zone, 'zl', z.state === 'wait' ? `安全区 ${Math.ceil(z.t)} 秒后收缩` : z.state === 'shrink' ? '安全区收缩中' : '安全区已闭合');
             els.zone.classList.toggle('warn', z.state === 'shrink' || (z.state === 'wait' && z.t < 6));
         } else if (w.waves) {
             const W = w.waves;
@@ -146,61 +153,93 @@ const Hud = (() => {
         style(els.hurt, 'hurt', 'opacity', String(hurtT * 2.4));
         toastT = Math.max(0, toastT - dt);
         if (toastT <= 0) style(els.toast, 'toast', 'opacity', '0'); else cache.toastopacity = '';
-
         announceT -= dt;
         if (announceT <= 0) style(els.announce, 'ann', 'opacity', '0'); else cache.annopacity = '';
+        els.lockHint.hidden = !(view.fps && !Input.touch && !Input.locked && u.alive);
 
-        crosshair(dt, u);
-        floating(dt, view);
-        if (frame % 2 === 0) minimap(w, view, u, visibleIds);
+        crosshair(dt, u, view);
+        floating(dt, v, view);
+        if (frame % 2 === 0) minimap(w, v, u, visibleIds);
     }
 
-    function crosshair(dt, u) {
-        const on = !Input.touch && u.alive;
+    // The crosshair: '+' arms that open with the spread, and a ring that fills while reloading.
+    // Top-down it sits on the mouse; first person at the centre; on a phone from above only the ring shows, round you.
+    function crosshair(dt, u, view) {
+        const wpn = u.weapons[u.cur], s = wpn.s;
+        const touchTop = Input.touch && !view.fps, on = u.alive && (!touchTop || wpn.reloadT > 0);
         els.cross.style.display = on ? 'block' : 'none';
         if (!on) return;
-        const m = Input.mouse;
-        els.cross.style.transform = `translate(${m.x}px, ${m.y}px)`;
-        const wpn = u.weapons[u.cur], s = wpn.s, g = WorldView.screenToGround(m.x, m.y, 1.1);
-        const d = g ? Math.hypot(g.x - u.x, g.z - u.z) : 5;
         const spread = s.spread + s.moveSpread * Math.min(1, u.speedNow / C().unit.runSpeed) + wpn.bloom;
-        const px = Math.max(7, (d * Math.tan(spread)) / WorldView.metresPerPixel());
-        els.ring.style.width = els.ring.style.height = `${px * 2}px`;
-        els.cross.classList.toggle('reloading', wpn.reloadT > 0);
+        let x, y, gap;
+        if (view.fps) {
+            x = innerWidth / 2; y = innerHeight / 2;
+            gap = (Math.tan(spread) / Math.tan(view.fov / 2)) * (innerHeight / 2);
+        } else if (touchTop) {
+            const p = WorldView.project(u.x, 1, u.z); x = p.x; y = p.y; gap = 0;
+        } else {
+            const m = Input.mouse; x = m.x; y = m.y;
+            const g = WorldView.screenToGround(x, y, 1.1), d = g ? Math.hypot(g.x - u.x, g.z - u.z) : 5;
+            gap = (d * Math.tan(spread)) / WorldView.metresPerPixel();
+        }
+        els.cross.style.transform = `translate(${x}px, ${y}px)`;
+        els.cross.classList.toggle('ringonly', touchTop);
+        els.xh.style.setProperty('--gap', `${Math.max(4, Math.min(80, gap))}px`);
+        const reloading = wpn.reloadT > 0;
+        els.cross.classList.toggle('reloading', reloading);
+        if (reloading) {
+            // Shell by shell: the ring shows how full the gun is; otherwise the time left.
+            const done = s.shell ? (wpn.ammo + (wpn.reloadStage === 'shell' ? 1 - wpn.reloadT / s.reload : 0)) / s.mag : 1 - wpn.reloadT / s.reload;
+            els.reloadRing.style.strokeDashoffset = `${RING * (1 - M.clamp(done, 0, 1))}`;
+        }
         hmT = Math.max(0, hmT - dt);
         els.hm.style.opacity = hmT > 0 ? '1' : '0';
         els.hm.classList.toggle('kill', hmKill);
         els.hm.style.transform = `translate(-50%, -50%) scale(${1 + hmT * 1.5})`;
     }
 
-    function floating(dt, view) {
+    // Screen angle (0 = right, clockwise) from the player toward a world point.
+    function screenAngle(view, v, x, z, c) {
+        if (view.fps) return M.angleDiff(view.yaw, Math.atan2(z - v.z, x - v.x)) - Math.PI / 2;
+        const p = WorldView.project(x, 0, z);
+        return Math.atan2(p.y - c.y, p.x - c.x);
+    }
+    function floating(dt, v, view) {
         for (const n of numbers) {
             if (n.t <= 0) continue;
             n.t -= dt; n.y += dt * 1.6;
             const p = WorldView.project(n.x, n.y, n.z);
             n.el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%) scale(${n.t > 0.65 ? 1.35 : 1})`;
-            n.el.style.opacity = Math.min(1, n.t * 3);
+            n.el.style.opacity = p.front ? Math.min(1, n.t * 3) : 0;
         }
-        const c = view ? WorldView.project(view.x, 1, view.z) : { x: innerWidth / 2, y: innerHeight / 2 };
+        const c = view.fps || !v ? { x: innerWidth / 2, y: innerHeight / 2 } : WorldView.project(v.x, 1, v.z);
         for (const d of dirs) {
             if (d.t <= 0) { if (d.el.style.opacity !== '0') d.el.style.opacity = 0; continue; }
             d.t -= dt;
-            d.el.style.transform = `translate(${c.x}px, ${c.y}px) rotate(${d.a + Math.PI / 2}rad)`;
+            const a = view.fps ? M.angleDiff(view.yaw, d.a) : d.a + Math.PI / 2;
+            d.el.style.transform = `translate(${c.x}px, ${c.y}px) rotate(${a}rad)`;
             d.el.style.opacity = Math.min(1, d.t * 1.5);
         }
         const pad = 34, W = innerWidth, H = innerHeight;
         for (const e of edges) {
             if (e.t <= 0) { if (e.el.style.opacity !== '0') e.el.style.opacity = 0; continue; }
             e.t -= dt;
-            const p = WorldView.project(e.x, 0, e.z);
-            const on = p.x > pad && p.x < W - pad && p.y > pad && p.y < H - pad;
-            if (on) { e.el.style.opacity = 0; continue; }
-            const ang = Math.atan2(p.y - c.y, p.x - c.x);
-            // Slide along the ray from the player until it meets the padded screen edge.
-            const kx = Math.cos(ang) > 0 ? (W - pad - c.x) / Math.cos(ang) : (pad - c.x) / Math.cos(ang);
-            const ky = Math.sin(ang) > 0 ? (H - pad - c.y) / Math.sin(ang) : (pad - c.y) / Math.sin(ang);
-            const k = Math.min(Math.abs(kx), Math.abs(ky));
-            e.el.style.transform = `translate(${c.x + Math.cos(ang) * k}px, ${c.y + Math.sin(ang) * k}px) rotate(${ang}rad)`;
+            let px, py, ang;
+            if (view.fps) {
+                // First person: always a ring of arrows round the centre.
+                ang = screenAngle(view, v, e.x, e.z, c);
+                const R = Math.min(W, H) * 0.3;
+                px = c.x + Math.cos(ang) * R; py = c.y + Math.sin(ang) * R;
+            } else {
+                const p = WorldView.project(e.x, 0, e.z);
+                if (p.x > pad && p.x < W - pad && p.y > pad && p.y < H - pad) { e.el.style.opacity = 0; continue; }
+                ang = Math.atan2(p.y - c.y, p.x - c.x);
+                // Slide along the ray from the player until it meets the padded screen edge.
+                const kx = Math.cos(ang) > 0 ? (W - pad - c.x) / Math.cos(ang) : (pad - c.x) / Math.cos(ang);
+                const ky = Math.sin(ang) > 0 ? (H - pad - c.y) / Math.sin(ang) : (pad - c.y) / Math.sin(ang);
+                const k = Math.min(Math.abs(kx), Math.abs(ky));
+                px = c.x + Math.cos(ang) * k; py = c.y + Math.sin(ang) * k;
+            }
+            e.el.style.transform = `translate(${px}px, ${py}px) rotate(${ang}rad)`;
             e.el.style.opacity = Math.min(1, e.t * 1.6);
             e.el.style.setProperty('--c', PING[e.kind] || '#ffa040');
         }
@@ -228,11 +267,10 @@ const Hud = (() => {
             g.beginPath(); g.arc(p.x * k, p.z * k, p.kind === 'shot' || p.kind === 'supply' ? 3.5 : 2.2, 0, Math.PI * 2); g.fill();
         }
         g.globalAlpha = 1;
-        const radar = me.alive && me.buffs.radar > 0;
         for (const u of w.units) {
             if (!u.alive) continue;
             const mine = view && u.team === view.team;
-            if (!mine && !visibleIds.has(u.id) && !radar) continue;
+            if (!mine && !visibleIds.has(u.id)) continue;
             g.fillStyle = mine ? (u.id === me.id ? '#ffffff' : '#5aa8ff') : u.kind === 'zombie' ? '#8cff5a' : '#ff4a4a';
             const r = u.kind === 'zombie' ? (u.ztype === 'brute' ? 3 : 1.8) : 2.8;
             if (mine) {
@@ -243,5 +281,5 @@ const Hud = (() => {
         }
     }
 
-    return { init, show, reset, update, announce, toast, killfeed, hitmarker, number, damageFrom, heard, ping };
+    return { init, show, reset, update, restyle, announce, toast, killfeed, hitmarker, number, damageFrom, heard, ping };
 })();

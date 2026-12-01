@@ -69,8 +69,8 @@ const Menu = (() => {
             const opts = Object.entries(C().mods[slot]);
             return `<div class="slot"><label>${C().modSlots[slot]}</label><div class="opts">` +
                 `<button data-s="${slot}" data-m="" class="${!mods[slot] ? 'on' : ''}">无</button>` +
-                opts.map(([id, m]) => `<button data-s="${slot}" data-m="${id}" class="${mods[slot] === id ? 'on' : ''}" title="${m.desc}">${m.name}</button>`).join('') +
-                `</div><div class="desc">${mods[slot] ? C().mods[slot][mods[slot]].desc : ''}</div></div>`;
+                opts.map(([id, m]) => `<button data-s="${slot}" data-m="${id}" class="${mods[slot] === id ? 'on' : ''}" title="+1：${Weapons.describe(slot, id, 1)}">${m.name}</button>`).join('') +
+                `</div><div class="desc">${mods[slot] ? `+1：${Weapons.describe(slot, mods[slot], 1)}<br><span>局内再捡同款升 +2：${Weapons.describe(slot, mods[slot], 2)}</span>` : ''}</div></div>`;
         }).join('');
         $('smith-slots').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
             if (b.dataset.m) mods[b.dataset.s] = b.dataset.m; else delete mods[b.dataset.s];

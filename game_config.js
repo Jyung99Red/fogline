@@ -69,13 +69,21 @@ const gameConfig = {
     fps: {
         fov: 75, eye: 1.6, near: 0.05, pitchLimit: 1.15, bob: 0.035, bobRate: 1.8,
         fogNear: 7, fogFar: 28,
-        mouseLook: 0.0022, touchLook: 0.0065
+        mouseLook: 0.0022, touchLook: 0.0048
     },
+
+    // Phone controls seen from above. The right stick sets where the aim line
+    // should point; the aim turns toward it at `aimTurn` radians/s (times the
+    // touch sensitivity), so a flip from left to right sweeps through up or
+    // down. Walking with the left stick only drifts the aim toward the walk at
+    // `moveTurn`. The gun fires once the stick is past `fireAt` and the aim
+    // is within `fireWithin` degrees of where the stick points.
+    touch: { stick: 62, deadzone: 0.18, fireAt: 0.62, aimTurn: 6.5, moveTurn: 1.2, fireWithin: 35, aimLine: 0.9 },
 
     unit: {
         radius: 0.42,
         hp: 100,
-        maxArmor: 100,
+        maxArmor: 100,       // three equal layers (one armour pick-up each)
         runSpeed: 5.0,
         sneakSpeed: 2.3,     // at or below this the steps make no sound
         sneakStick: 0.55,    // a touch stick pushed less than this sneaks
@@ -114,10 +122,10 @@ const gameConfig = {
         // Each phase: wait, then shrink to `to` over `shrink` seconds.
         // `dps` hurts anyone outside from that phase's shrink on.
         phases: [
-            { wait: 25, shrink: 20, to: 30, dps: 3 },
-            { wait: 18, shrink: 16, to: 19, dps: 6 },
-            { wait: 15, shrink: 14, to: 10, dps: 10 },
-            { wait: 12, shrink: 12, to: 4, dps: 16 },
+            { wait: 35, shrink: 20, to: 36, dps: 3 },
+            { wait: 20, shrink: 16, to: 24, dps: 6 },
+            { wait: 16, shrink: 14, to: 13, dps: 10 },
+            { wait: 12, shrink: 12, to: 5, dps: 16 },
             { wait: 10, shrink: 10, to: 0, dps: 26 }
         ]
     },
@@ -170,30 +178,34 @@ const gameConfig = {
         withWeapon: 1              // magazines that come with a gun picked up the first time
     },
 
+    // Attachments have two levels: picking the same one again raises +1 to +2.
+    // Listed below is each one's base effect; +2 gives `max` of it (1.2 = 120%),
+    // +1 gives `levels[0]` of that (0.6, so 72% of the base).
+    modScale: { max: 1.2, levels: [0.6, 1.0] },
     // Attachments: `mul` multiplies, `add` adds, `set` overwrites weapon stats.
     mods: {
         muzzle: {
-            suppressor: { name: '消音器', short: '消音', desc: '枪声传播 -75%，草丛里开火不暴露', mul: { noise: 0.25, range: 0.92, dmg: 0.95 }, set: { suppressed: true } },
-            compensator: { name: '枪口制退器', short: '制退', desc: '连射扩散 -45%，镜头抖动 -40%', mul: { bloom: 0.55, shake: 0.6, kick: 0.6 } }
+            suppressor: { name: '消音器', short: '消音', mul: { noise: 0.25, range: 0.92, dmg: 0.95 }, set: { suppressed: true } },
+            compensator: { name: '枪口制退器', short: '制退', mul: { bloom: 0.55, shake: 0.6, kick: 0.6 } }
         },
         mag: {
-            extended: { name: '扩容弹匣', short: '扩容', desc: '弹匣 +50%，换弹慢 15%', mul: { mag: 1.5, reload: 1.15 } },
-            quick: { name: '快拔弹匣', short: '快拔', desc: '换弹时间 -35%', mul: { reload: 0.65 } }
+            extended: { name: '扩容弹匣', short: '扩容', mul: { mag: 1.5, reload: 1.15 } },
+            quick: { name: '快拔弹匣', short: '快拔', mul: { reload: 0.65 } }
         },
         optic: {
-            laser: { name: '激光指示器', short: '激光', desc: '基础扩散 -40%，移动扩散 -30%', mul: { spread: 0.6, moveSpread: 0.7 }, set: { laser: true } },
-            scope: { name: '4倍镜', short: '4倍', desc: '视野距离 +35%，视野角度 -30%', mul: { visionRange: 1.35, visionFov: 0.7 } }
+            laser: { name: '激光指示器', short: '激光', mul: { spread: 0.6, moveSpread: 0.7 }, set: { laser: true } },
+            scope: { name: '4倍镜', short: '4倍', mul: { visionRange: 1.35, visionFov: 0.7 } }
         },
         ammo: {
-            ap: { name: '穿甲弹', short: '穿甲', desc: '对护甲伤害 +50%，可多穿透 1 个僵尸', mul: { armorMul: 1.5 }, add: { pierce: 1 } },
-            hollow: { name: '空尖弹', short: '空尖', desc: '对血肉伤害 +25%，击退 +40%', mul: { fleshMul: 1.25, knock: 1.4 } }
+            ap: { name: '穿甲弹', short: '穿甲', mul: { armorMul: 1.5 }, add: { pierce: 1 } },
+            hollow: { name: '空尖弹', short: '空尖', mul: { fleshMul: 1.25, knock: 1.4 } }
         }
     },
     modSlots: { muzzle: '枪口', mag: '弹匣', optic: '瞄具', ammo: '弹药' },
 
     items: {
         medkit: { name: '急救包', heal: 50 },
-        armor: { name: '护甲片', armor: 50 }
+        armor: { name: '护甲片', armor: 100 / 3 } // one layer; unit.maxArmor holds three
     },
 
     loot: {
@@ -215,8 +227,11 @@ const gameConfig = {
     // How bots look around when not fighting: turn speed (radians/s), how far
     // they glance either side of the way they walk (radians), how fast they glance.
     botLook: { turn: 3.2, glance: 0.25, glanceRate: 0.6 },
-    botLootPhase: [32, 55],   // bots search their own corner this long before roaming
+    botLootPhase: [45, 75],   // bots search their own corner this long before roaming
     botHomeRadius: 14,        // ... staying this close to it
+    botGunRadius: 26,         // ... except that a bot with only its pistol goes this far (in its own quarter) for a gun
+    botRoam: 12,              // after that, each move is to somewhere within this of where it stands
+    botInvestigate: 22,       // it goes after a heard noise only this close
     botNames: ['游隼', '灰狼', '夜枭', '铁砧', '山猫', '渡鸦', '蝰蛇', '白鲸'],
     teamColors: [0x3d8bff, 0xe5484d, 0xf5a524, 0xa855f7],
 

@@ -34,8 +34,27 @@ const App = (() => {
         $('btn-menu').addEventListener('click', toMenu);
         $('btn-watch').addEventListener('click', () => { spectating = true; $('result').hidden = true; });
         document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play' && !paused) togglePause(); });
+        fullscreenOnTouch();
         demo();
         requestAnimationFrame(frame);
+    }
+    // Phones: fullscreen (and landscape) on the first touch, and again on the
+    // first touch after coming back from the background, which leaves it.
+    // Fullscreen needs a user gesture; for touch, pointerup is one and
+    // pointerdown is not. iPhone Safari has no element fullscreen: skipped.
+    function fullscreenOnTouch() {
+        const ask = e => {
+            if (e.pointerType !== 'touch') return;
+            window.removeEventListener('pointerup', ask, true);
+            const el = document.documentElement;
+            if (document.fullscreenElement || typeof el.requestFullscreen !== 'function') return;
+            el.requestFullscreen({ navigationUI: 'hide' })
+                .then(() => screen.orientation?.lock?.('landscape'))
+                .catch(() => { /* refused or unsupported: the rotate hint still covers portrait */ });
+        };
+        const arm = () => window.addEventListener('pointerup', ask, true);
+        arm();
+        document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.fullscreenElement) arm(); });
     }
     // A silent all-bot match plays behind the menu.
     function demo() {
@@ -263,6 +282,7 @@ const App = (() => {
         myHits.clear();
     }
     const myHits = new Map();
+    const spot = { x: 0, z: 0, r: 0.3, alive: true, inBush: false };
 
     function onLocalDeath() {
         slowmo = 1.2;
@@ -319,7 +339,7 @@ const App = (() => {
                     const F = C().fps, ms = F.mouseLook * Settings.get('mouseSens'), ts = F.touchLook * Settings.get('touchSens');
                     rig.look(L.mx * ms + L.tx * ts, -(L.my * ms + L.ty * ts));
                 }
-                cmd = me.alive && !resultShown ? Input.command(me, rig) : { ...Sim.IDLE };
+                cmd = me.alive && !resultShown ? Input.command(me, rig, dt) : { ...Sim.IDLE };
                 const ed = Input.takeEdges();
                 pending.reload ||= ed.reload; pending.swap ||= ed.swap; pending.interact ||= ed.interact;
             }
@@ -359,8 +379,17 @@ const App = (() => {
             WorldView.updateTop(fx, fz, v.id === localId && cmd.aim !== null ? cmd.aim : v.aim, dt, aimDist);
         }
         WorldView.setBushFade(v.inBush);
+        // On a phone seen from above, a line shows where the gun points, out to the first wall or its range.
+        if (state === 'play' && !fps && Input.touch && me.alive && v === me) {
+            const aim = cmd.aim ?? me.aim, s = me.weapons[me.cur].s;
+            const len = Math.min(s.range * C().touch.aimLine, GameMap.raycast(world.map, fx, fz, Math.cos(aim), Math.sin(aim), s.range, GameMap.shotBlock));
+            WorldView.setAimLine(fx, fz, aim, len, Input.aiming);
+        } else WorldView.setAimLine(0, 0, 0, 0);
         Sfx.setListener(v.x, v.z);
-        WorldView.render(world, dt);
+        // Spots the team sees now (its soldiers' cones), for the pick-ups on the floor.
+        const eyes = world.units.filter(u => u.kind === 'soldier' && u.alive && u.team === team);
+        const canSee = (x, z) => { spot.x = x; spot.z = z; return eyes.some(e => Perception.sees(world, e, spot)); };
+        WorldView.render(world, dt, canSee, team);
         if (state === 'play') Hud.update(dt, world, v, me, seen, { fps, yaw: rig.yaw, fov: C().fps.fov * M.DEG });
     }
 

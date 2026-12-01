@@ -120,6 +120,34 @@ test('one magazine of ammo is one magazine for any gun; the shotgun loads shell 
     assert.ok(r.fired && r.stopped, 'firing cuts the reload short');
 });
 
+test('attachments: +1 is 72% and +2 is 120% of the listed effect; the same one picked again goes +1 to +2, then no further', () => {
+    const r = run(`(() => {
+        const base = Weapons.stats('rifle', {}).noise, cut = 1 - gameConfig.mods.muzzle.suppressor.mul.noise;
+        const at = lv => Weapons.stats('rifle', { muzzle: 'suppressor' }, { muzzle: lv }).noise;
+        const w = Sim.create({ mode: 'ffa', seed: 4 }), me = Sim.local(w);
+        for (const u of w.units) if (u !== me) u.alive = false;
+        w.pickups.length = 0;
+        const drop = () => Sim.addPickup(w, { kind: 'mod', slot: 'muzzle', mod: 'suppressor', level: 1, x: me.x, z: me.z });
+        const take = () => { Sim.step(w, 1 / 60, { [me.id]: { aim: 0, interact: true } }); w.events.length = 0; return Weapons.level(me.weapons[me.cur], 'muzzle'); };
+        drop(); const a = take(); drop(); const b = take(); drop(); const c = take();
+        return { lv1: +((1 - at(1) / base) / cut).toFixed(3), lv2: +((1 - at(2) / base) / cut).toFixed(3), levels: [a, b, c], leftLying: w.pickups.filter(p => p.kind === 'mod').length };
+    })()`);
+    assert.deepStrictEqual(r, { lv1: 0.72, lv2: 1.2, levels: [1, 2, 2], leftLying: 1 });
+});
+
+test('armour has three equal layers', () => {
+    const r = run(`(() => {
+        const w = Sim.create({ mode: 'ffa', seed: 6 }), me = Sim.local(w);
+        for (const u of w.units) if (u !== me) u.alive = false;
+        w.pickups.length = 0;
+        const out = [];
+        for (let i = 0; i < 4; i++) { Sim.addPickup(w, { kind: 'item', item: 'armor', x: me.x, z: me.z }); Sim.step(w, 1 / 60, {}); w.events.length = 0; out.push(me.armor); }
+        return { out, per: gameConfig.items.armor.armor, max: gameConfig.unit.maxArmor };
+    })()`);
+    assert.strictEqual(r.max, r.per * 3);
+    assert.deepStrictEqual(r.out, [r.per, r.per * 2, r.per * 3, r.per * 3]);
+});
+
 test('an all-bot PvP match ends with one side standing', () => {
     for (const mode of ['ffa', 'duo']) {
         const r = run(`(() => {

@@ -122,6 +122,10 @@ header h1 small { font-size: 15px; letter-spacing: 5px; color: var(--accent); fo
 #wpn-name { font-size: 15px; font-weight: 700; }
 #wpn-mods { display: flex; gap: 4px; }
 #wpn-mods i { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(74, 200, 255, 0.18); color: var(--accent2); }
+#wpn-mods i.lv2 { background: rgba(255, 200, 60, 0.22); color: #ffd24a; }
+.slot .desc span { color: #ffd24a; }
+.bar.armor { height: 9px; }
+.bar.armor::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent calc(33.33% - 1px), rgba(0, 0, 0, 0.85) calc(33.33% - 1px) calc(33.33% + 1px), transparent calc(33.33% + 1px) calc(66.67% - 1px), rgba(0, 0, 0, 0.85) calc(66.67% - 1px) calc(66.67% + 1px), transparent calc(66.67% + 1px)); }
 #ammo { font-variant-numeric: tabular-nums; }
 #ammo-cur { font-size: 34px; font-weight: 900; }
 #ammo-cur.low { color: var(--danger); }
@@ -190,12 +194,12 @@ header h1 small { font-size: 15px; letter-spacing: 5px; color: var(--accent); fo
 .tbtn { position: absolute; pointer-events: auto; width: 62px; height: 62px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); background: rgba(0, 0, 0, 0.4); font-size: 13px; font-weight: 700; touch-action: none; }
 #btn-reload { right: calc(24px + var(--safe-r)); bottom: calc(150px + var(--safe-b)); }
 #btn-swap { right: calc(96px + var(--safe-r)); bottom: calc(176px + var(--safe-b)); }
-#btn-pick { right: calc(30px + var(--safe-r)); top: 44%; width: 74px; height: 74px; border-color: #ffe080; color: #ffe080; background: rgba(60, 40, 0, 0.55); }
+#btn-pick { left: 50%; transform: translateX(-50%); bottom: calc(64px + var(--safe-b)); width: auto; min-width: 120px; max-width: 46vw; height: 46px; padding: 0 18px; border-radius: 23px; border-color: #ffe080; color: #ffe080; background: rgba(60, 40, 0, 0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
 #btn-fire { right: calc(120px + var(--safe-r)); bottom: calc(60px + var(--safe-b)); width: 86px; height: 86px; border-color: rgba(255, 90, 90, 0.7); color: #ffb0b0; background: rgba(80, 10, 10, 0.45); font-size: 15px; }
 #btn-fire.on { background: rgba(200, 30, 30, 0.6); color: #fff; }
 body:not(.fps) #btn-fire { display: none; }
 body.fps #stick-aim { display: none; }
-body.fps #btn-pick { top: 30%; }
+
 body.touch #weapon { bottom: calc(10px + var(--safe-b)); }
 body.touch #weapon #ammo-cur { font-size: 26px; }
 body.touch #status { bottom: calc(10px + var(--safe-b)); width: 200px; }

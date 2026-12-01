@@ -1,8 +1,9 @@
 // Player input for both views. Turns keyboard/mouse or touch into the
 // simulation's input for the local soldier:
 //   { mx, mz, aim, fire, reload, swap, interact, sneak }
-// Top-down: the mouse cursor aims; on a phone two sticks (a small push of
-// the move stick walks silently, the aim stick fires past its ring).
+// Top-down: the mouse cursor aims; on a phone two sticks: the left moves
+// (a small push walks silently) and only drifts the aim, the right turns the
+// aim line at a limited rate and fires past its ring.
 // First person: the mouse turns the view under pointer lock; on a phone
 // dragging the right side turns it and a fire button shoots. Look movement
 // is collected here and handed to the camera rig (takeLook).
@@ -12,11 +13,11 @@ const Input = (() => {
     const edges = { reload: false, swap: false, interact: false, slot: -1 };
     const sticks = { move: null, aim: null };
     const look = { mouse: { x: 0, y: 0 }, touch: { x: 0, y: 0 } };
-    const STICK_R = 62, FIRE_AT = 0.62;
-    let touchMode = matchMedia('(pointer: coarse)').matches, view = 'top', lastAim = null, aimDist = 1, touchFire = false;
+    const T = () => gameConfig.touch, STICK_R = gameConfig.touch.stick;
+    let touchMode = matchMedia('(pointer: coarse)').matches, view = 'top', lastAim = null, aimWant = null, aimDist = 1, touchFire = false;
     let opts = { onPause() {}, onView() {}, canLock: () => false };
     const $ = id => document.getElementById(id);
-    let canvas;
+    let canvas, unlockedAt = -1e9;
     const locked = () => document.pointerLockElement === canvas;
 
     function init(o) {
@@ -31,7 +32,8 @@ const Input = (() => {
             if (e.code === 'Digit2') edges.slot = 1;
             if (e.code === 'KeyE' || e.code === 'KeyF') edges.interact = true;
             if (e.code === 'KeyV') opts.onView();
-            if ((e.code === 'Escape' && !locked()) || e.code === 'KeyP') opts.onPause();
+            // The Esc that just released the mouse already paused (pointerlockchange); do not toggle back.
+            if ((e.code === 'Escape' && !locked() && performance.now() - unlockedAt > 400) || e.code === 'KeyP') opts.onPause();
             if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
         });
         window.addEventListener('keyup', e => keys.delete(e.code));
@@ -51,7 +53,7 @@ const Input = (() => {
         canvas.addEventListener('contextmenu', e => e.preventDefault());
         canvas.addEventListener('wheel', e => { edges.swap = true; e.preventDefault(); }, { passive: false });
         // Losing the mouse in first person (Esc) pauses the game.
-        document.addEventListener('pointerlockchange', () => { if (!locked()) { mouse.down = false; if (view === 'fps' && opts.canLock()) opts.onPause(); } });
+        document.addEventListener('pointerlockchange', () => { if (!locked()) { unlockedAt = performance.now(); mouse.down = false; if (view === 'fps' && opts.canLock()) opts.onPause(); } });
 
         bindStick($('zone-move'), 'move', $('stick-move'));
         bindAimZone($('zone-aim'), $('stick-aim'));
@@ -64,6 +66,8 @@ const Input = (() => {
         window.addEventListener('touchstart', () => setTouchMode(true), { passive: true });
         setTouchMode(touchMode);
     }
+    // Keep a finger's events on the control it started on (the finger may already be gone).
+    function capture(el, id) { try { el.setPointerCapture(id); } catch (_) { /* not an active pointer */ } }
     function lock() { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (_) { /* not allowed now */ } }
     function unlock() { if (locked()) document.exitPointerLock(); }
     function setTouchMode(on) {
@@ -85,13 +89,13 @@ const Input = (() => {
             el.style.left = `${s.ox}px`; el.style.top = `${s.oy}px`;
             knob.style.transform = `translate(${s.vx * STICK_R}px, ${s.vy * STICK_R}px)`;
             const m = Math.hypot(s.vx, s.vy);
-            el.classList.toggle('firing', name === 'aim' && m > FIRE_AT);
+            el.classList.toggle('firing', name === 'aim' && m > T().fireAt);
             el.classList.toggle('sneak', name === 'move' && m > 0.08 && m < gameConfig.unit.sneakStick);
         };
         const s0 = e => ({ id: e.pointerId, ox: e.clientX, oy: e.clientY, vx: 0, vy: 0 });
         zone.addEventListener('pointerdown', e => {
             if (sticks[name] || (name === 'aim' && view === 'fps')) return;
-            e.preventDefault(); zone.setPointerCapture(e.pointerId);
+            e.preventDefault(); capture(zone, e.pointerId);
             sticks[name] = s0(e); el.classList.add('active'); place(sticks[name]);
         });
         zone.addEventListener('pointermove', e => {
@@ -119,7 +123,7 @@ const Input = (() => {
         let dragId = null, lx = 0, ly = 0;
         zone.addEventListener('pointerdown', e => {
             if (view !== 'fps' || dragId !== null) return;
-            e.preventDefault(); zone.setPointerCapture(e.pointerId);
+            e.preventDefault(); capture(zone, e.pointerId);
             dragId = e.pointerId; lx = e.clientX; ly = e.clientY;
         });
         zone.addEventListener('pointermove', e => {
@@ -136,7 +140,7 @@ const Input = (() => {
         btn.addEventListener('pointerdown', e => {
             e.preventDefault(); e.stopPropagation();
             if (id !== null) return;
-            btn.setPointerCapture(e.pointerId); id = e.pointerId; lx = e.clientX; ly = e.clientY; touchFire = true;
+            capture(btn, e.pointerId); id = e.pointerId; lx = e.clientX; ly = e.clientY; touchFire = true;
             btn.classList.add('on');
         });
         btn.addEventListener('pointermove', e => {
@@ -148,8 +152,9 @@ const Input = (() => {
         btn.addEventListener('pointercancel', end);
     }
 
-    // The input for this frame. `me`: the local soldier; `rig`: the first-person rig (its yaw is the aim).
-    function command(me, rig) {
+    // The input for this frame. `me`: the local soldier; `rig`: the first-person rig (its yaw is the aim);
+    // `dt`: the frame time (touch aiming turns at a limited rate).
+    function command(me, rig, dt = 1 / 60) {
         const inp = { mx: 0, mz: 0, aim: null, fire: false, reload: false, swap: false, interact: false, sneak: false };
         const k = c => (keys.has(c) ? 1 : 0);
         if (view === 'fps') {
@@ -166,15 +171,16 @@ const Input = (() => {
             inp.mx = w.x; inp.mz = w.z; inp.aim = rig.yaw;
             aimDist = 1;
         } else if (touchMode) {
-            const m = sticks.move, a = sticks.aim;
+            const m = sticks.move, a = sticks.aim, t = T(), sens = Settings.get('touchSens');
             if (m) { inp.mx = m.vx; inp.mz = m.vy; }
-            if (a && Math.hypot(a.vx, a.vy) > 0.18) {
-                lastAim = Math.atan2(a.vy, a.vx);
-                inp.fire = Math.hypot(a.vx, a.vy) > FIRE_AT;
-            } else {
-                // No aim stick: face the way you walk, as long as you walk.
-                if (m && Math.hypot(m.vx, m.vy) > 0.3) lastAim = Math.atan2(m.vy, m.vx);
-            }
+            if (lastAim === null) lastAim = me ? me.aim : 0;
+            // Where the aim should go, and how fast it may turn there.
+            let want = null, rate = 0;
+            if (a && Math.hypot(a.vx, a.vy) > t.deadzone) { want = Math.atan2(a.vy, a.vx); rate = t.aimTurn * sens; }
+            else if (m && Math.hypot(m.vx, m.vy) > 0.3) { want = Math.atan2(m.vy, m.vx); rate = t.moveTurn * sens; }
+            if (want !== null) lastAim = M.wrap(lastAim + M.clamp(M.angleDiff(lastAim, want), -rate * dt, rate * dt));
+            aimWant = want;
+            inp.fire = !!a && Math.hypot(a.vx, a.vy) > t.fireAt && Math.abs(M.angleDiff(lastAim, want)) < t.fireWithin * M.DEG;
             // The camera stays on you (aiming does not swing it about).
             aimDist = gameConfig.camera.touchLead;
             inp.aim = lastAim;
@@ -207,11 +213,13 @@ const Input = (() => {
         return r;
     }
     function release() {
-        mouse.down = false; touchFire = false; sticks.move = sticks.aim = null;
+        mouse.down = false; touchFire = false; sticks.move = sticks.aim = null; lastAim = null;
         document.querySelectorAll('.stick').forEach(s => s.classList.remove('active', 'firing', 'sneak'));
     }
     return {
         init, command, takeEdges, takeLook, release, setView, lock, unlock,
-        get touch() { return touchMode; }, get mouse() { return mouse; }, get aimDist() { return aimDist; }, get locked() { return locked(); }
+        get touch() { return touchMode; }, get mouse() { return mouse; }, get aimDist() { return aimDist; }, get locked() { return locked(); },
+        // The right stick is held (the aim line shows brighter).
+        get aiming() { return !!sticks.aim; }
     };
 })();

@@ -8,8 +8,12 @@ const WorldView = (() => {
     // Two cameras and their rigs: top-down and first person. `mode` picks one.
     let topCam, fpsCam, top, fps, viewmodel, mode = 'top', fog = null;
     let visRT, visScene, visCam, fans = [];
-    let bushMat, zoneWall, zoneNext, zoneMat;
+    let bushMat, zoneWall, zoneNext, zoneMat, aimLine = null;
+    // Pick-ups as the local team knows them: unseen ones are not drawn; seen ones
+    // stay drawn (darkened outside sight); one taken while out of sight stays as
+    // a dark memory until its spot is seen again.
     const pickupViews = new Map();
+    let pickupTeam = null;
     const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), tmpV = new THREE.Vector3();
     const mobile = matchMedia('(pointer: coarse)').matches;
 
@@ -35,6 +39,16 @@ const WorldView = (() => {
         visScene.background = new THREE.Color(0x000000);
         visCam = new THREE.OrthographicCamera(-32, 32, 32, -32, 1, 100);
         for (let i = 0; i < 2; i++) fans.push(makeFan());
+        // The aim line for touch play: a thin strip from the gun, fading out toward its end.
+        const c = document.createElement('canvas'); c.width = 128; c.height = 8;
+        const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 128, 0);
+        gr.addColorStop(0, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.75, 'rgba(255,255,255,0.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = gr; g.fillRect(0, 0, 128, 8);
+        const tex = new THREE.CanvasTexture(c);
+        const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2); geo.translate(0.5, 0, 0);
+        aimLine = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.5, toneMapped: false }));
+        aimLine.visible = false; aimLine.renderOrder = 6;
+        scene.add(aimLine);
         resize();
         window.addEventListener('resize', resize);
     }
@@ -48,7 +62,7 @@ const WorldView = (() => {
     function buildMap(map) {
         if (mapGroup) { scene.remove(mapGroup); mapGroup.traverse(o => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } }); }
         for (const v of pickupViews.values()) scene.remove(v.group);
-        pickupViews.clear();
+        pickupViews.clear(); pickupTeam = null;
         n = map.n;
         VisShader.uniforms.uMapSize.value = n;
         visCam.left = -n / 2; visCam.right = n / 2; visCam.top = n / 2; visCam.bottom = -n / 2;
@@ -276,8 +290,10 @@ const WorldView = (() => {
             for (let i = 0; i < Math.min(3, p.mags); i++) body.add(Figures.box(0.08, 0.14, 0.18, 0xd4a84a, -0.12 + i * 0.12, 0.17, 0));
             glow = 0xffc24a;
         } else if (p.kind === 'mod') {
-            body.add(Figures.box(0.32, 0.22, 0.32, 0xd8892e)); body.add(Figures.box(0.18, 0.06, 0.36, 0x3a3f48, 0, 0.12, 0));
-            glow = 0xff9a3a;
+            // Gold for a +2 attachment.
+            const two = (p.level || 1) >= 2;
+            body.add(Figures.box(0.32, 0.22, 0.32, two ? 0xffc83a : 0xd8892e)); body.add(Figures.box(0.18, 0.06, 0.36, 0x3a3f48, 0, 0.12, 0));
+            glow = two ? 0xffe066 : 0xff9a3a;
         } else {
             glow = ITEM_COLOR[p.item] || 0xffffff;
             if (p.item === 'medkit') { body.add(Figures.box(0.5, 0.3, 0.4, 0xf2f2f2)); body.add(Figures.box(0.3, 0.04, 0.1, 0xe03030, 0, 0.16, 0)); body.add(Figures.box(0.1, 0.04, 0.3, 0xe03030, 0, 0.16, 0)); }
@@ -288,20 +304,38 @@ const WorldView = (() => {
         ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04;
         g.add(ring);
         g.position.set(p.x, 0, p.z);
+        g.visible = false;
         scene.add(g);
-        return { group: g, body, ring, seed: p.id * 1.7 };
+        return { group: g, body, ring, seed: p.id * 1.7, x: p.x, z: p.z, known: false, gone: false };
     }
-    function updatePickups(world, t) {
+    // canSee(x, z): whether the local team sees that spot now; team: whose knowledge this is.
+    function updatePickups(world, t, canSee, team) {
+        if (team !== pickupTeam) {
+            // Someone else's eyes now (spectating): forget what was known.
+            for (const [id, v] of pickupViews) { if (v.gone) { scene.remove(v.group); pickupViews.delete(id); } else v.known = false; }
+            pickupTeam = team;
+        }
         const live = new Set();
         for (const p of world.pickups) {
             live.add(p.id);
             let v = pickupViews.get(p.id);
             if (!v) { v = pickupView(p); pickupViews.set(p.id, v); }
-            v.body.position.y = 0.45 + Math.sin(t * 2.2 + v.seed) * 0.08;
-            v.body.rotation.y = t * 1.2 + v.seed;
-            v.ring.material.opacity = 0.35 + 0.25 * Math.sin(t * 3 + v.seed);
+            const seen = canSee(p.x, p.z);
+            if (seen) v.known = true;
+            v.group.visible = v.known;
+            if (!v.known) continue;
+            if (seen) {
+                v.body.position.y = 0.45 + Math.sin(t * 2.2 + v.seed) * 0.08;
+                v.body.rotation.y = t * 1.2 + v.seed;
+                v.ring.material.opacity = 0.35 + 0.25 * Math.sin(t * 3 + v.seed);
+            } else v.ring.material.opacity = 0.06; // remembered: still, its glow almost out
         }
-        for (const [id, v] of pickupViews) if (!live.has(id)) { scene.remove(v.group); pickupViews.delete(id); }
+        for (const [id, v] of pickupViews) {
+            if (live.has(id)) continue;
+            // Gone from the world: forget it if it was never known or its spot is in sight; else keep the memory.
+            if (!v.known || canSee(v.x, v.z)) { scene.remove(v.group); pickupViews.delete(id); }
+            else if (!v.gone) { v.gone = true; v.ring.material.opacity = 0.06; }
+        }
     }
 
     // ---- cameras ----
@@ -329,15 +363,25 @@ const WorldView = (() => {
         fps.update(x, z, dt, speed01, kick);
     }
 
-    function render(world, dt) {
+    // canSee(x, z) and team: what the local team sees, for the pick-ups it knows of.
+    function render(world, dt, canSee = () => true, team = 0) {
         VisShader.uniforms.uTime.value += dt;
         VisShader.uniforms.uDark.value = C().vision.darkness;
         updateZone(world);
-        updatePickups(world, VisShader.uniforms.uTime.value);
+        updatePickups(world, VisShader.uniforms.uTime.value, canSee, team);
         renderer.render(scene, mode === 'fps' ? fpsCam : topCam);
         if (mode === 'fps') viewmodel.render();
     }
     function setBushFade(inside) { if (bushMat) bushMat.opacity = inside ? 0.45 : 1; }
+    // Show the aim line from (x, z) along `aim` for `len` metres, or hide it (len <= 0).
+    function setAimLine(x, z, aim, len, bright) {
+        aimLine.visible = len > 0.3;
+        if (!aimLine.visible) return;
+        aimLine.position.set(x + Math.cos(aim) * 0.5, 1.08, z + Math.sin(aim) * 0.5);
+        aimLine.rotation.set(0, -aim, 0);
+        aimLine.scale.set(len - 0.5, 1, 0.06);
+        aimLine.material.opacity = bright ? 0.75 : 0.35;
+    }
 
     // World point -> CSS pixels.
     function project(x, y, z) {
@@ -356,7 +400,7 @@ const WorldView = (() => {
     function metresPerPixel() { return top.metresPerPixel(window.innerHeight); }
 
     return {
-        init, buildMap, renderVision, setMode, updateTop, updateFps, render, addTrauma, kick, project, screenToGround, metresPerPixel, setBushFade, fpsMuzzleWorld,
+        init, buildMap, renderVision, setMode, updateTop, updateFps, render, addTrauma, kick, project, screenToGround, metresPerPixel, setBushFade, setAimLine, fpsMuzzleWorld,
         get scene() { return scene; }, get camera() { return mode === 'fps' ? fpsCam : topCam; }, get renderer() { return renderer; },
         get mode() { return mode; }, get top() { return top; }, get fps() { return fps; }, get viewmodel() { return viewmodel; }
     };

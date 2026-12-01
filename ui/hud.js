@@ -106,7 +106,8 @@ const Hud = (() => {
         text(els.hpText, 'hpt', String(Math.ceil(u.hp)));
         style(els.armor, 'ar', 'width', `${(u.armor / C().unit.maxArmor) * 100}%`);
         style(els.armorWrap, 'arw', 'opacity', u.armor > 0 ? '1' : '0.35');
-        const buffs = u.heal > 0 ? '<span style="--c:#5ee07a">治疗中</span>' : '';
+        const layers = Math.ceil(u.armor / C().items.armor.armor - 1e-6);
+        const buffs = (layers > 0 ? `<span style="--c:#7ab8ff">护甲 +${layers}</span>` : '') + (u.heal > 0 ? '<span style="--c:#5ee07a">治疗中</span>' : '');
         if (cache.buffs !== buffs) { cache.buffs = buffs; els.buffs.innerHTML = buffs; }
         const loud = u.alive && u.speedNow > C().unit.sneakSpeed * 1.12;
         text(els.noise, 'noise', !u.alive ? '' : loud ? '● 奔跑 · 脚步可被听见' : u.speedNow > 0.3 ? '○ 静步 · 无声' : '');
@@ -115,7 +116,7 @@ const Hud = (() => {
         // Weapon: magazine / reserve.
         const wpn = u.weapons[u.cur], s = wpn.s, res = Weapons.reserve(u, wpn);
         text(els.wName, 'wn', s.name);
-        const mods = Weapons.SLOTS.filter(k => wpn.mods[k]).map(k => `<i>${Weapons.modShort(k, wpn.mods[k])}</i>`).join('');
+        const mods = Weapons.SLOTS.filter(k => wpn.mods[k]).map(k => `<i class="lv${Weapons.level(wpn, k)}">${Weapons.modShort(k, wpn.mods[k])}+${Weapons.level(wpn, k)}</i>`).join('');
         if (cache.wm !== mods) { cache.wm = mods; els.wMods.innerHTML = mods; }
         text(els.ammoCur, 'ac', String(wpn.ammo));
         text(els.ammoMax, 'am', res === Infinity ? '/ ∞' : `/ ${res}`);
@@ -129,9 +130,10 @@ const Hud = (() => {
 
         // Pick-up prompt.
         const p = u.alive ? Sim.nearestInteract(w, u) : null;
-        const pt = p ? `${Input.touch ? '' : '[E] '}拾取 ${Sim.pickupLabel(p)}${p.kind === 'weapon' ? (u.weapons[0] ? '（替换主武器）' : '（主武器）') : p.kind === 'mod' ? `（装到 ${s.short} · ${C().modSlots[p.slot]}）` : ''}` : '';
-        text(els.prompt, 'pr', pt);
+        const pt = p ? `${Input.touch ? '' : '[E] '}拾取 ${Sim.pickupLabel(p)}${p.kind === 'weapon' ? (u.weapons[0] ? '（替换主武器）' : '（主武器）') : p.kind === 'mod' ? (wpn.mods[p.slot] === p.mod ? `（${s.short} 升到 +${Math.min(Weapons.MAX_LEVEL, Weapons.level(wpn, p.slot) + (p.level || 1))}）` : `（装到 ${s.short} · ${C().modSlots[p.slot]}）`) : ''}` : '';
+        text(els.prompt, 'pr', Input.touch ? '' : pt);
         els.pick.hidden = !p;
+        if (p) text(els.pick, 'pk', `拾取 ${p.kind === 'weapon' ? p.weapon.s.short : Sim.pickupLabel(p)}`);
 
         // Top-left status.
         if (w.zone) {

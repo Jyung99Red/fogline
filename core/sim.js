@@ -89,7 +89,7 @@ const Sim = (() => {
     function randomLoot(w, x, z) {
         const L = C().loot, rng = w.rng, kind = rng.weighted(L.weights);
         if (kind === 'weapon') return { kind: 'weapon', weapon: Weapons.make(rng.pick(C().primaries), Weapons.randomMods(rng, rng.int(L.weaponMods[0], L.weaponMods[1]))), x, z };
-        if (kind === 'mod') { const slot = rng.pick(Weapons.SLOTS); return { kind: 'mod', slot, mod: rng.pick(Object.keys(C().mods[slot])), x, z }; }
+        if (kind === 'mod') { const slot = rng.pick(Weapons.SLOTS); return { kind: 'mod', slot, mod: rng.pick(Object.keys(C().mods[slot])), level: 1, x, z }; }
         if (kind === 'ammo') return ammoBox(w, x, z);
         return { kind: 'item', item: kind, x, z };
     }
@@ -121,7 +121,7 @@ const Sim = (() => {
     }
     function pickupLabel(p) {
         if (p.kind === 'weapon') return Weapons.label(p.weapon);
-        if (p.kind === 'mod') return Weapons.modName(p.slot, p.mod);
+        if (p.kind === 'mod') return `${Weapons.modName(p.slot, p.mod)} +${p.level || 1}`;
         if (p.kind === 'ammo') return `弹匣 ×${p.mags}`;
         return C().items[p.item].name;
     }
@@ -161,6 +161,8 @@ const Sim = (() => {
         let best = null, bd = C().unit.interactRadius;
         for (const p of w.pickups) {
             if (p.kind !== 'weapon' && p.kind !== 'mod') continue;
+            // An attachment the gun in hand already has at full level is left lying.
+            if (p.kind === 'mod' && !Weapons.canTake(u.weapons[u.cur], p.slot, p.mod)) continue;
             const d = Math.hypot(p.x - u.x, p.z - u.z);
             if (d < bd) { bd = d; best = p; }
         }
@@ -182,10 +184,16 @@ const Sim = (() => {
             }
             w.events.push({ t: 'swap', id: u.id, time: C().unit.swapTime });
         } else {
-            // An attachment goes on the gun in hand; whatever it replaces drops.
-            const wpn = u.weapons[u.cur], prev = wpn.mods[p.slot];
-            wpn.mods[p.slot] = p.mod; Weapons.recompute(wpn);
-            if (prev) addPickup(w, { kind: 'mod', slot: p.slot, mod: prev, x: u.x, z: u.z });
+            // An attachment goes on the gun in hand. The same one again raises its level;
+            // a different one replaces it, and the old one drops at its level.
+            const wpn = u.weapons[u.cur], prev = wpn.mods[p.slot], prevLv = Weapons.level(wpn, p.slot), lv = p.level || 1;
+            if (prev === p.mod) wpn.lv[p.slot] = Math.min(Weapons.MAX_LEVEL, prevLv + lv);
+            else {
+                wpn.mods[p.slot] = p.mod; wpn.lv[p.slot] = lv;
+                if (prev) addPickup(w, { kind: 'mod', slot: p.slot, mod: prev, level: prevLv, x: u.x, z: u.z });
+            }
+            Weapons.recompute(wpn);
+            p.level = wpn.lv[p.slot]; // for the pick-up label: the level now on the gun
         }
         w.events.push({ t: 'pickup', id: u.id, kind: p.kind, label: pickupLabel(p), x: p.x, z: p.z });
     }

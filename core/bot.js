@@ -48,7 +48,7 @@ const Bot = (() => {
             if (n.seq <= b.heardSeq) break;
             if (n.team === u.team || n.team === -1 || n.src === u.id || n.kind === 'shotQuiet' && Math.hypot(n.x - u.x, n.z - u.z) > n.range * 0.6) continue;
             const d = Math.hypot(n.x - u.x, n.z - u.z);
-            if (d > n.range || (w.time < b.lootUntil && d > C().botHomeRadius)) continue;
+            if (d > n.range || d > C().botInvestigate || (w.time < b.lootUntil && d > C().botHomeRadius)) continue;
             if (!b.heard || n.kind !== 'step' || d < Math.hypot(b.heard.x - u.x, b.heard.z - u.z)) {
                 b.heard = { x: n.x + rng.range(-1.5, 1.5), z: n.z + rng.range(-1.5, 1.5), t: w.time };
                 b.sneakRoll = rng.chance(D.sneaky);
@@ -78,13 +78,18 @@ const Bot = (() => {
             if (mode === 'roam' && b.lastSeen && w.time - b.lastSeen.t < 6) { goal = b.lastSeen; mode = 'hunt'; }
             else if (mode === 'roam' && b.heard && w.time - b.heard.t < 9) { goal = b.heard; mode = 'investigate'; }
             if (mode === 'roam') {
-                const early = w.time < b.lootUntil;
-                const p = nearestPickup(w, u, p => wants(u, p) && (!early || Math.hypot(p.x - b.home.x, p.z - b.home.z) < C().botHomeRadius), 22);
+                // In the opening, loot near home; a bot with only its pistol will go further for a gun.
+                const early = w.time < b.lootUntil, gunless = !u.weapons[0];
+                const c = w.map.center, sameQuarter = p => (p.x > c.x) === (b.home.x > c.x) && (p.z > c.z) === (b.home.z > c.z);
+                const near = p => gunless && p.kind === 'weapon'
+                    ? sameQuarter(p) && Math.hypot(p.x - b.home.x, p.z - b.home.z) < C().botGunRadius
+                    : Math.hypot(p.x - b.home.x, p.z - b.home.z) < C().botHomeRadius;
+                const p = nearestPickup(w, u, p => wants(u, p) && (!early || near(p)), gunless ? C().botGunRadius : 22);
                 if (p) { goal = p; mode = 'loot'; }
             }
             if (mode === 'roam') {
                 b.goalT -= dt;
-                if (!b.goal || b.goalT <= 0 || M.dist(u, b.goal) < 1.5 || (z && !Zone.inside(z, b.goal.x, b.goal.z, 3))) { b.goal = wanderPoint(w, u); b.goalT = rng.range(6, 12); }
+                if (!b.goal || b.goalT <= 0 || M.dist(u, b.goal) < 1.5 || !safe(z, b.goal.x, b.goal.z)) { b.goal = wanderPoint(w, u); b.goalT = rng.range(6, 12); }
                 goal = b.goal;
             }
         }
@@ -172,7 +177,7 @@ const Bot = (() => {
     function wants(u, p) {
         if (p.kind === 'item') {
             if (p.item === 'medkit') return u.hp + u.heal < u.maxHp - 20;
-            if (p.item === 'armor') return u.armor < 60;
+            if (p.item === 'armor') return u.armor <= C().unit.maxArmor - C().items.armor.armor;
             return true;
         }
         const mine = u.weapons[0];
@@ -182,29 +187,45 @@ const Bot = (() => {
             const count = wp => Object.values(wp.mods).filter(Boolean).length;
             return p.weapon.s.tier > mine.s.tier || (p.weapon.s.tier === mine.s.tier && count(p.weapon) > count(mine) + 1);
         }
-        return !u.weapons[u.cur].mods[p.slot];
+        // An empty slot, or one more level on the same attachment.
+        const held = u.weapons[u.cur];
+        return !held.mods[p.slot] || (held.mods[p.slot] === p.mod && Weapons.canTake(held, p.slot, p.mod));
     }
+    // Inside the circle the bot is heading for (the next one once it is announced), with room to spare.
+    // Goals are judged by the same circle that sends a bot back inward, so it never walks to and fro.
+    const safe = (z, x, zz, margin = 2.5) => !z || Math.hypot(x - z.cx, zz - z.cz) <= Zone.target(z) - margin;
     function nearestPickup(w, u, pred, maxD) {
         let best = null, bd = maxD;
         for (const p of w.pickups) {
             const d = Math.hypot(p.x - u.x, p.z - u.z);
-            if (d < bd && pred(p) && (!w.zone || Zone.inside(w.zone, p.x, p.z, 1))) { bd = d; best = p; }
+            if (d < bd && pred(p) && safe(w.zone, p.x, p.z)) { bd = d; best = p; }
         }
         return best;
     }
     // A place to walk to: near home in the opening, later anywhere inside the zone.
     function wanderPoint(w, u) {
         const z = w.zone, b = u.brain, rng = w.rng, early = w.time < b.lootUntil;
-        const c = early ? b.home : z ? { x: z.cx, z: z.cz } : w.map.center;
-        const r = early ? C().botHomeRadius : z ? Math.max(2, Zone.target(z) * 0.8) : w.map.n / 2;
+        // Later on it moves a short way at a time from where it stands, so the middle does not fill at once.
+        let c = early ? b.home : z ? { x: u.x, z: u.z } : w.map.center;
+        const r = early ? C().botHomeRadius : z ? C().botRoam : w.map.n / 2;
+        if (z && !early && !safe(z, c.x, c.z, 4)) {
+            const d = Math.hypot(c.x - z.cx, c.z - z.cz) || 1, k = Math.max(0, Zone.target(z) - 6) / d;
+            c = { x: z.cx + (c.x - z.cx) * k, z: z.cz + (c.z - z.cz) * k };
+        }
+        // A home already outside the coming circle: search its edge on the home side instead.
+        if (z && early && !safe(z, c.x, c.z, 6)) {
+            const d = Math.hypot(c.x - z.cx, c.z - z.cz) || 1, k = Math.max(0, Zone.target(z) - 8) / d;
+            c = { x: z.cx + (c.x - z.cx) * k, z: z.cz + (c.z - z.cz) * k };
+        }
         for (let i = 0; i < 16; i++) {
             const a = rng.range(0, M.TAU), d = r * Math.sqrt(rng.next());
             const cell = GameMap.nearestWalkableCell(w.map, c.x + Math.cos(a) * d, c.z + Math.sin(a) * d);
             if (!cell) continue;
             const p = { x: cell.ix + 0.5, z: cell.iz + 0.5 };
-            if (!z || Zone.inside(z, p.x, p.z, 1)) return p;
+            if (safe(z, p.x, p.z)) return p;
         }
-        return { x: c.x, z: c.z };
+        const cell = GameMap.nearestWalkableCell(w.map, c.x, c.z);
+        return cell ? { x: cell.ix + 0.5, z: cell.iz + 0.5 } : { x: c.x, z: c.z };
     }
 
     return { brain, think, onHit };

@@ -72,6 +72,8 @@ const App = (() => {
         Figures.clear(); Fx.reset(world.map); Hud.reset(world);
         loop = simLoop.create(stepFn);
         hitstop = slowmo = 0; spectating = false; resultShown = false; resultTimer = 0;
+        passed.clear(); // bullet ids start over in a new world
+        Sfx.cancelReload();
     }
 
     function startMatch(opts) {
@@ -164,7 +166,11 @@ const App = (() => {
                     Fx.shot(e, vis, local && fps);
                     Figures.fire(e.id, Math.min(2.2, e.kick / 0.07));
                     const d = Math.hypot(e.x - v.x, e.z - v.z);
-                    if (local || d < (e.suppressed ? 12 : 42)) Sfx.gun(e.sound, e.x, e.z, e.suppressed, local);
+                    if (local || d < (e.suppressed ? 12 : 42)) {
+                        // Your own gun also ticks when its magazine is nearly empty.
+                        const w = local && me.weapons[me.cur], low = !!w && w.s.type === e.weapon && w.ammo <= Math.max(1, Math.floor(w.s.mag * 0.25));
+                        Sfx.gun(e.sound, e.x, e.z, { suppressed: e.suppressed, local, low });
+                    }
                     if (local) {
                         if (fps) {
                             WorldView.viewmodel.fire(); WorldView.addTrauma(e.shake * 0.5);
@@ -220,13 +226,16 @@ const App = (() => {
                     }
                     break;
                 }
-                case 'impact': Fx.impact(e, fps && e.owner === localId ? trailY : 1.1); break;
+                case 'impact':
+                    Fx.impact(e, fps && e.owner === localId ? trailY : 1.1);
+                    if (e.kind === 'bullet') Sfx.impact(e.x, e.z, e.tile === GameMap.COVER);
+                    break;
                 case 'noise': {
-                    if (e.src === localId) { if (e.kind === 'step') Sfx.step(e.x, e.z, 'soldier', true); break; }
+                    if (e.src === localId) { if (e.kind === 'step') Sfx.step(e.x, e.z, 'soldier', true, surface(e.x, e.z)); break; }
                     const d = Math.hypot(e.x - v.x, e.z - v.z);
                     if (d > e.range) break;
                     const src = unit(e.src);
-                    if (e.kind === 'step') Sfx.step(e.x, e.z, 'soldier');
+                    if (e.kind === 'step') Sfx.step(e.x, e.z, 'soldier', false, surface(e.x, e.z));
                     else if (e.kind === 'zstep') Sfx.step(e.x, e.z, src && src.ztype === 'brute' ? 'brute' : 'zombie');
                     else if (e.kind === 'groan') Sfx.groan(e.x, e.z, src ? src.ztype : 'walker');
                     if (e.team === team || e.kind === 'blast' || (src && visible(src.id))) break;
@@ -239,18 +248,24 @@ const App = (() => {
                 case 'pickup':
                     if (e.id === localId && state === 'play') { Sfx.pickup(); Hud.toast(`+ ${e.label}`); Fx.sparkle(e.x, e.z, 0xffe080); }
                     break;
-                case 'reload': Figures.reload(e.id, e.time, !!e.shell); if (e.id === localId && !e.shell) Sfx.reload(true); break;
+                case 'reload': {
+                    Figures.reload(e.id, e.time, !!e.shell);
+                    const u = unit(e.id);
+                    if (e.id === localId && !e.shell && u) Sfx.reload(u.weapons[u.cur].s.sound, e.time);
+                    break;
+                }
                 case 'shell': Figures.insert(e.id); if (e.id === localId) Sfx.shell(); break;
                 case 'reloaded': {
                     Figures.finishReload(e.id);
                     const u = unit(e.id);
-                    if (e.id === localId && u && u.weapons[u.cur].s.shell) Sfx.pump();
+                    // A shell-by-shell reload ends with a pump, unless a shot cut it (the shot racks it).
+                    if (e.id === localId && u && u.weapons[u.cur].s.shell && !e.cut) Sfx.pump();
                     break;
                 }
-                case 'swap': Figures.draw(e.id, e.time || C().unit.swapTime); if (e.id === localId) Sfx.click(); break;
+                case 'swap': Figures.draw(e.id, e.time || C().unit.swapTime); if (e.id === localId) Sfx.draw(); break;
                 case 'empty':
                     Figures.empty(e.id);
-                    if (e.id === localId) { Sfx.click(); if (e.dry && state === 'play') Hud.toast('没有弹药 · 去捡子弹'); }
+                    if (e.id === localId) { Sfx.dry(); if (e.dry && state === 'play') Hud.toast('没有弹药 · 去捡子弹'); }
                     break;
                 case 'zoneShrink': if (state === 'play') { Hud.announce('安全区开始收缩', '尽快进入白圈内', 2.4); Sfx.alarm(); } break;
                 case 'wave': Hud.announce(`第 ${e.n} 波`, `${e.count} 只僵尸来袭`, 2.6); Sfx.horn(); break;
@@ -283,9 +298,29 @@ const App = (() => {
     }
     const myHits = new Map();
     const spot = { x: 0, z: 0, r: 0.3, alive: true, inBush: false };
+    // What a footstep at (x, z) lands on.
+    function surface(x, z) {
+        const t = GameMap.tileAt(world.map, x, z);
+        return t === GameMap.INDOOR ? 'indoor' : t === GameMap.BUSH ? 'bush' : 'ground';
+    }
+    // Enemy rounds that pass close to the ears crack (fast ones) or whiz by, each once.
+    const passed = new Map();
+    function flybys(v) {
+        const H = C().hearing;
+        for (const b of world.bullets) {
+            if (b.kind !== 'bullet' || b.team === v.team || passed.has(b.id)) continue;
+            const rx = v.x - b.x, rz = v.z - b.z, along = rx * b.dx + rz * b.dz, side = Math.abs(rx * b.dz - rz * b.dx);
+            // Just about to pass, or passed since the last frame (a fast round covers metres per frame).
+            if (along > 1.5 || along < -6 || side > H.flyby || side < v.r) continue;
+            passed.set(b.id, world.time);
+            Sfx.flyby(b.x + b.dx * along, b.z + b.dz * along, b.speed >= H.supersonic);
+        }
+        if (passed.size > 64) for (const [id, t] of passed) if (world.time - t > 2) passed.delete(id);
+    }
 
     function onLocalDeath() {
         slowmo = 1.2;
+        Sfx.cancelReload();
         WorldView.addTrauma(Input.touch ? 0.3 : 0.6);
         Input.unlock();
         if (world.mode === 'zombie') return;
@@ -339,7 +374,7 @@ const App = (() => {
                     const F = C().fps, ms = F.mouseLook * Settings.get('mouseSens'), ts = F.touchLook * Settings.get('touchSens');
                     rig.look(L.mx * ms + L.tx * ts, -(L.my * ms + L.ty * ts));
                 }
-                cmd = me.alive && !resultShown ? Input.command(me, rig, dt) : { ...Sim.IDLE };
+                cmd = me.alive && !resultShown ? Input.command(me, rig, dt, world) : { ...Sim.IDLE };
                 const ed = Input.takeEdges();
                 pending.reload ||= ed.reload; pending.swap ||= ed.swap; pending.interact ||= ed.interact;
             }
@@ -352,7 +387,9 @@ const App = (() => {
         } else Input.takeLook();
         const v = viewUnit(), team = v.team, seen = seenIds(team), fps = fpsNow();
         if (WorldView.mode !== (fps ? 'fps' : 'top')) WorldView.setMode(fps ? 'fps' : 'top');
+        Sfx.setListener(v.x, v.z, fps ? rig.yaw : null, world.map);
         handleEvents(seen, team);
+        if (state === 'play' && v.alive) flybys(v);
         if (resultTimer > 0 && !paused) { resultTimer -= dt; if (resultTimer <= 0 && state === 'play') showResult(); }
 
         // Who and what may be drawn.
@@ -383,9 +420,8 @@ const App = (() => {
         if (state === 'play' && !fps && Input.touch && me.alive && v === me) {
             const aim = cmd.aim ?? me.aim, s = me.weapons[me.cur].s;
             const len = Math.min(s.range * C().touch.aimLine, GameMap.raycast(world.map, fx, fz, Math.cos(aim), Math.sin(aim), s.range, GameMap.shotBlock));
-            WorldView.setAimLine(fx, fz, aim, len, Input.aiming);
+            WorldView.setAimLine(fx, fz, aim, len, Input.aiming, !!Input.autoTarget);
         } else WorldView.setAimLine(0, 0, 0, 0);
-        Sfx.setListener(v.x, v.z);
         // Spots the team sees now (its soldiers' cones), for the pick-ups on the floor.
         const eyes = world.units.filter(u => u.kind === 'soldier' && u.alive && u.team === team);
         const canSee = (x, z) => { spot.x = x; spot.z = z; return eyes.some(e => Perception.sees(world, e, spot)); };

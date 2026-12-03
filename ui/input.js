@@ -2,11 +2,12 @@
 // simulation's input for the local soldier:
 //   { mx, mz, aim, fire, reload, swap, interact, sneak }
 // Top-down: the mouse cursor aims; on a phone two sticks: the left moves
-// (a small push walks silently) and only drifts the aim, the right turns the
-// aim line at a limited rate and fires past its ring.
+// (a small push walks silently) and only drifts the aim, the right only
+// turns the aim line, at a limited rate.
 // First person: the mouse turns the view under pointer lock; on a phone
 // dragging the right side turns it and a fire button shoots. Look movement
 // is collected here and handed to the camera rig (takeLook).
+// On a phone the gun also fires by itself at an enemy on the aim line (AutoFire).
 const Input = (() => {
     const keys = new Set();
     const mouse = { x: innerWidth / 2, y: innerHeight / 2, down: false };
@@ -14,7 +15,7 @@ const Input = (() => {
     const sticks = { move: null, aim: null };
     const look = { mouse: { x: 0, y: 0 }, touch: { x: 0, y: 0 } };
     const T = () => gameConfig.touch, STICK_R = gameConfig.touch.stick;
-    let touchMode = matchMedia('(pointer: coarse)').matches, view = 'top', lastAim = null, aimWant = null, aimDist = 1, touchFire = false;
+    let touchMode = matchMedia('(pointer: coarse)').matches, view = 'top', lastAim = null, aimDist = 1, touchFire = false, autoTarget = null;
     let opts = { onPause() {}, onView() {}, canLock: () => false };
     const $ = id => document.getElementById(id);
     let canvas, unlockedAt = -1e9;
@@ -89,7 +90,6 @@ const Input = (() => {
             el.style.left = `${s.ox}px`; el.style.top = `${s.oy}px`;
             knob.style.transform = `translate(${s.vx * STICK_R}px, ${s.vy * STICK_R}px)`;
             const m = Math.hypot(s.vx, s.vy);
-            el.classList.toggle('firing', name === 'aim' && m > T().fireAt);
             el.classList.toggle('sneak', name === 'move' && m > 0.08 && m < gameConfig.unit.sneakStick);
         };
         const s0 = e => ({ id: e.pointerId, ox: e.clientX, oy: e.clientY, vx: 0, vy: 0 });
@@ -112,7 +112,7 @@ const Input = (() => {
         const end = e => {
             const s = sticks[name];
             if (!s || s.id !== e.pointerId) return;
-            sticks[name] = null; el.classList.remove('active', 'firing', 'sneak');
+            sticks[name] = null; el.classList.remove('active', 'sneak');
         };
         zone.addEventListener('pointerup', end);
         zone.addEventListener('pointercancel', end);
@@ -153,8 +153,8 @@ const Input = (() => {
     }
 
     // The input for this frame. `me`: the local soldier; `rig`: the first-person rig (its yaw is the aim);
-    // `dt`: the frame time (touch aiming turns at a limited rate).
-    function command(me, rig, dt = 1 / 60) {
+    // `dt`: the frame time (touch aiming turns at a limited rate); `world`: for auto-fire on a phone.
+    function command(me, rig, dt = 1 / 60, world = null) {
         const inp = { mx: 0, mz: 0, aim: null, fire: false, reload: false, swap: false, interact: false, sneak: false };
         const k = c => (keys.has(c) ? 1 : 0);
         if (view === 'fps') {
@@ -172,15 +172,23 @@ const Input = (() => {
             aimDist = 1;
         } else if (touchMode) {
             const m = sticks.move, a = sticks.aim, t = T(), sens = Settings.get('touchSens');
+            const cone = gameConfig.autoFire.assistCone * M.DEG, lean = dir => (cone > 0 && world && me ? AutoFire.nearest(world, me, dir, cone) : null);
             if (m) { inp.mx = m.vx; inp.mz = m.vy; }
             if (lastAim === null) lastAim = me ? me.aim : 0;
-            // Where the aim should go, and how fast it may turn there.
+            // Where the aim should go, and how fast it may turn there. The right
+            // stick points it (onto an enemy it points near); let go, the aim
+            // stays on an enemy it is already near, or else drifts toward the walk.
             let want = null, rate = 0;
-            if (a && Math.hypot(a.vx, a.vy) > t.deadzone) { want = Math.atan2(a.vy, a.vx); rate = t.aimTurn * sens; }
-            else if (m && Math.hypot(m.vx, m.vy) > 0.3) { want = Math.atan2(m.vy, m.vx); rate = t.moveTurn * sens; }
+            if (a && Math.hypot(a.vx, a.vy) > t.deadzone) {
+                want = Math.atan2(a.vy, a.vx); rate = t.aimTurn * sens;
+                const n = lean(want);
+                if (n) want = n.angle;
+            } else {
+                const n = lean(lastAim);
+                if (n) { want = n.angle; rate = gameConfig.autoFire.track; }
+                else if (m && Math.hypot(m.vx, m.vy) > 0.3) { want = Math.atan2(m.vy, m.vx); rate = t.moveTurn * sens; }
+            }
             if (want !== null) lastAim = M.wrap(lastAim + M.clamp(M.angleDiff(lastAim, want), -rate * dt, rate * dt));
-            aimWant = want;
-            inp.fire = !!a && Math.hypot(a.vx, a.vy) > t.fireAt && Math.abs(M.angleDiff(lastAim, want)) < t.fireWithin * M.DEG;
             // The camera stays on you (aiming does not swing it about).
             aimDist = gameConfig.camera.touchLead;
             inp.aim = lastAim;
@@ -197,6 +205,9 @@ const Input = (() => {
                 aimDist = M.clamp((Math.hypot(g.x - me.x, g.z - me.z) * 0.22) / gameConfig.camera.lookAhead, 0, 1);
             }
         }
+        // A phone pulls the trigger for you while an enemy is on the aim line.
+        autoTarget = touchMode && world && me && inp.aim !== null ? AutoFire.check(world, me, inp.aim) : null;
+        if (autoTarget) inp.fire = true;
         if (me && edges.slot >= 0 && edges.slot !== me.cur) edges.swap = true;
         return inp;
     }
@@ -213,13 +224,15 @@ const Input = (() => {
         return r;
     }
     function release() {
-        mouse.down = false; touchFire = false; sticks.move = sticks.aim = null; lastAim = null;
-        document.querySelectorAll('.stick').forEach(s => s.classList.remove('active', 'firing', 'sneak'));
+        mouse.down = false; touchFire = false; sticks.move = sticks.aim = null; lastAim = null; autoTarget = null;
+        document.querySelectorAll('.stick').forEach(s => s.classList.remove('active', 'sneak'));
     }
     return {
         init, command, takeEdges, takeLook, release, setView, lock, unlock,
         get touch() { return touchMode; }, get mouse() { return mouse; }, get aimDist() { return aimDist; }, get locked() { return locked(); },
         // The right stick is held (the aim line shows brighter).
-        get aiming() { return !!sticks.aim; }
+        get aiming() { return !!sticks.aim; },
+        // The enemy auto-fire is shooting at this frame, or null.
+        get autoTarget() { return autoTarget; }
     };
 })();

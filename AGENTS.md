@@ -15,9 +15,10 @@ the module.
 - `game_config.js` every tunable number, and the map quarter as text.
 - `core/` the simulation, no DOM and no three.js: maths, the map (grid,
   ray casts, collision, A*, flow fields), weapons and attachments, sight and
-  noise, the zone, bots, zombies and waves, and `sim.js` which steps the
-  world. Humans and bots drive it through the same input object; what
-  happened comes out as `world.events`. This is the seam for networking
+  noise, the zone, bots, zombies and waves, `sim.js` which steps the
+  world, and `autofire.js` (phones: whether an enemy is on the aim line,
+  and which one the aim may lean onto). Humans and bots drive it through
+  the same input object; what happened comes out as `world.events`. This is the seam for networking
   later (host runs `Sim.step`, guests send input, host sends state/events).
 - `render/` three.js only, reads the simulation and never writes it:
   `vis_shader.js` darkens everything the local team cannot see (a
@@ -31,8 +32,10 @@ the module.
   `viewmodel.js` draws first-person arms and gun from that same pose.
   Each soldier figure owns a WeaponAnim; the first-person view model reads
   the local figure's, so one animation serves both views.
-- `ui/` DOM and input: procedural sound (`sfx.js`), player settings
-  (`settings.js`), keyboard/mouse with pointer lock and touch sticks for
+- `ui/` DOM and input: procedural sound (`sfx_synth.js` builds every
+  sound as sample arrays, pure maths that also runs in Node; `sfx.js`
+  plays and mixes them: distance, walls, panning, room/open echo), player
+  settings (`settings.js`), keyboard/mouse with pointer lock and touch sticks for
   both views (`input.js`), HUD, menu with the gunsmith, and `app.js`
   (frame loop, view switching, events to effects, pause/result/spectate).
 - `tests/` Node tests of the simulation: `node --test tests/sim.test.cjs`.

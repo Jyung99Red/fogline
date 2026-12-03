@@ -72,13 +72,20 @@ const gameConfig = {
         mouseLook: 0.0022, touchLook: 0.0048
     },
 
-    // Phone controls seen from above. The right stick sets where the aim line
-    // should point; the aim turns toward it at `aimTurn` radians/s (times the
-    // touch sensitivity), so a flip from left to right sweeps through up or
-    // down. Walking with the left stick only drifts the aim toward the walk at
-    // `moveTurn`. The gun fires once the stick is past `fireAt` and the aim
-    // is within `fireWithin` degrees of where the stick points.
-    touch: { stick: 62, deadzone: 0.18, fireAt: 0.62, aimTurn: 6.5, moveTurn: 1.2, fireWithin: 35, aimLine: 0.9 },
+    // Phone controls seen from above. The right stick only turns the aim (and
+    // with it the view cone): the aim turns toward where it points at
+    // `aimTurn` radians/s (times the touch sensitivity), so a flip from left
+    // to right sweeps through up or down. Walking with the left stick only
+    // drifts the aim toward the walk at `moveTurn`. Firing is automatic (autoFire).
+    touch: { stick: 62, deadzone: 0.18, aimTurn: 6.5, moveTurn: 1.2, aimLine: 0.9 },
+
+    // Phones fire by themselves, in both views: while an enemy your team sees
+    // is on the aim line (the line passes within its body plus `margin`
+    // metres, wider by a shotgun's spread), in range and with a clear shot.
+    // Seen from above the aim also leans onto such an enemy within
+    // `assistCone` degrees of where the right stick points, or, with the stick
+    // let go, of the aim, turning at up to `track` radians/s (0 cone: off).
+    autoFire: { margin: 0.3, assistCone: 10, track: 3.0 },
 
     unit: {
         radius: 0.42,
@@ -113,7 +120,9 @@ const gameConfig = {
         zombieStepRange: 10,
         groanRange: 16,
         markerJitter: 0.5,   // a heard noise is drawn this far off its true spot
-        markerLife: 1.3
+        markerLife: 1.3,
+        flyby: 2.4,          // an enemy round passing this close to you is heard going by ...
+        supersonic: 80       // ... as a sharp crack if it flies at least this fast (m/s), else as a whiz
     },
 
     zone: {

@@ -374,13 +374,15 @@ const WorldView = (() => {
     }
     function setBushFade(inside) { if (bushMat) bushMat.opacity = inside ? 0.45 : 1; }
     // Show the aim line from (x, z) along `aim` for `len` metres, or hide it (len <= 0).
-    function setAimLine(x, z, aim, len, bright) {
+    // `bright` while aiming; `firing` (red) while the gun shoots by itself at someone on it.
+    function setAimLine(x, z, aim, len, bright, firing = false) {
         aimLine.visible = len > 0.3;
         if (!aimLine.visible) return;
         aimLine.position.set(x + Math.cos(aim) * 0.5, 1.08, z + Math.sin(aim) * 0.5);
         aimLine.rotation.set(0, -aim, 0);
-        aimLine.scale.set(len - 0.5, 1, 0.06);
-        aimLine.material.opacity = bright ? 0.75 : 0.35;
+        aimLine.scale.set(len - 0.5, 1, firing ? 0.09 : 0.06);
+        aimLine.material.opacity = firing ? 0.85 : bright ? 0.75 : 0.35;
+        aimLine.material.color.setHex(firing ? 0xff4a4a : 0xffffff);
     }
 
     // World point -> CSS pixels.

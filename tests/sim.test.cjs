@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs'), vm = require('vm'), path = require('path');
 
 const FILES = ['game_config.js', 'core/math.js', 'core/loop.js', 'core/map.js', 'core/weapons.js', 'core/perception.js',
-    'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js'];
+    'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/autofire.js'];
 function load() {
     const ctx = vm.createContext({ console, Math, Date });
     for (const f of FILES) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), ctx, { filename: f });
@@ -57,6 +57,26 @@ test('sight: walls block it, crates do not, bushes hide', () => {
         return { open, bush, behind, wall, crate };
     })()`);
     assert.deepStrictEqual(r, { open: true, bush: false, behind: false, wall: false, crate: true });
+});
+
+test('auto-fire: shoots a seen enemy on the aim line with a clear shot, nothing else', () => {
+    const r = run(`(() => {
+        const w = Sim.create({ mode: 'ffa', seed: 1 }), [a, b, c, d] = w.units;
+        c.alive = d.alive = false;
+        const at = (ax, az, aim, bx, bz) => { a.x = ax; a.z = az; a.aim = aim; b.x = bx; b.z = bz; b.inBush = false; b.revealT = 0; Perception.update(w); };
+        at(3.5, 12.5, 0, 8.5, 12.5);
+        const onLine = AutoFire.check(w, a, 0) === b, offLine = AutoFire.check(w, a, 0.5) === null;
+        // The aim leans onto him from a few degrees off, not from far off.
+        const lean = AutoFire.nearest(w, a, 6 * M.DEG, 10 * M.DEG), far = AutoFire.nearest(w, a, 30 * M.DEG, 10 * M.DEG);
+        b.inBush = true; Perception.update(w); const hidden = AutoFire.check(w, a, 0) === null;
+        // Seen over a crate (row 7, x = 3) but the crate stops bullets.
+        at(3.5, 5.5, Math.PI / 2, 3.5, 8.5);
+        const crate = { seen: a.seen.has(b.id), fires: AutoFire.check(w, a, Math.PI / 2) !== null };
+        // A teammate is never a target.
+        at(3.5, 12.5, 0, 8.5, 12.5); b.team = a.team; Perception.update(w); const friend = AutoFire.check(w, a, 0) === null;
+        return { onLine, offLine, lean: !!lean && Math.abs(lean.angle) < 0.01, far: far === null, hidden, crate, friend };
+    })()`);
+    assert.deepStrictEqual(r, { onLine: true, offLine: true, lean: true, far: true, hidden: true, crate: { seen: true, fires: false }, friend: true });
 });
 
 test('running is heard, sneaking is not', () => {

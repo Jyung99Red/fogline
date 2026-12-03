@@ -53,7 +53,7 @@
             <div id="zone-move" class="tzone"></div>
             <div id="zone-aim" class="tzone"></div>
             <div id="stick-move" class="stick"><div class="knob"></div><div class="lbl">静步</div></div>
-            <div id="stick-aim" class="stick aim"><div class="fire-ring"></div><div class="knob"></div></div>
+            <div id="stick-aim" class="stick aim"><div class="knob"></div></div>
             <button id="btn-reload" class="tbtn">换弹</button>
             <button id="btn-swap" class="tbtn">切枪</button>
             <button id="btn-pick" class="tbtn pick" hidden>拾取</button>
@@ -81,7 +81,7 @@
                 <details class="help">
                     <summary>操作说明</summary>
                     <p><b>电脑</b>：WASD 移动 · 鼠标瞄准 · 左键射击 · Shift 静步（无脚步声）· R 换弹 · Q/1/2/滚轮 切枪 · E 或右键 拾取武器/配件 · V 切换俯视角/第一人称 · Esc 暂停</p>
-                    <p><b>手机（横屏）</b>：左摇杆移动，轻推为静步 · 俯视角右摇杆瞄准，推过外圈自动开火 · 第一人称右半屏拖动转视角，按「开火」射击</p>
+                    <p><b>手机（横屏）</b>：左摇杆移动，轻推为静步 · 自动射击：看得见的敌人在枪线上就自动开火 · 俯视角右摇杆只转朝向（指向敌人附近会吸附过去）· 第一人称右半屏拖动转视角，也可按「开火」手动射击</p>
                     <p>你只能看到前方视野锥和身边一小圈。看不见的敌人奔跑、开枪会在地上显示波纹并发出方位声音。急救包、护甲、弹匣走过即拾取；一个弹匣装满手上那把枪的一整匣。</p>
                 </details>
             </div>
@@ -132,10 +132,10 @@
         const scripts = [
             'game_config.js',
             'core/math.js', 'core/loop.js', 'core/map.js', 'core/weapons.js', 'core/perception.js',
-            'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js',
+            'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/autofire.js',
             'render/rig/weapon_anim.js', 'render/rig/topdown_rig.js', 'render/rig/fps_rig.js', 'render/rig/viewmodel.js',
             'render/vis_shader.js', 'render/world_view.js', 'render/figures.js', 'render/fx.js',
-            'ui/sfx.js', 'ui/settings.js', 'ui/input.js', 'ui/hud.js', 'ui/menu.js', 'ui/app.js'
+            'ui/sfx_synth.js', 'ui/sfx.js', 'ui/settings.js', 'ui/input.js', 'ui/hud.js', 'ui/menu.js', 'ui/app.js'
         ];
         const boot = document.getElementById('boot');
         const fail = msg => { boot.textContent = '加载失败：' + msg; boot.style.color = '#ff8080'; };

@@ -6,6 +6,8 @@ const Fx = (() => {
     let scene = null, map = null;
     let lit, glow, decals, tracers;
     const flashes = [], lights = [], ripples = [], shocks = [];
+    // Your own footsteps: an edge as far out as they carry, and waves running out to it.
+    const self = { edge: null, waves: [], r: 0, target: 0, alpha: 0, t: 0 };
     let flashI = 0, rippleI = 0, shockI = 0;
     // Bullets drawn from a muzzle the camera sees (first person): id -> start offset.
     const tagged = new Map();
@@ -77,6 +79,14 @@ const Fx = (() => {
             const m = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
             m.visible = false; m.renderOrder = 5; scene.add(m); ripples.push({ m, t: 0, life: 1, size: 1 });
         }
+        const ringMat = () => new THREE.MeshBasicMaterial({ color: 0xbfe4ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+        const eg = new THREE.RingGeometry(0.985, 1, 96); eg.rotateX(-Math.PI / 2);
+        self.edge = new THREE.Mesh(eg, ringMat()); self.edge.visible = false; self.edge.renderOrder = 4; scene.add(self.edge);
+        const wg = new THREE.RingGeometry(0.955, 1, 96); wg.rotateX(-Math.PI / 2);
+        for (let i = 0; i < 6; i++) {
+            const m = new THREE.Mesh(wg, ringMat()); m.visible = false; m.renderOrder = 4; scene.add(m);
+            self.waves.push({ m, t: 1e9, r: 0 });
+        }
         const sg = new THREE.RingGeometry(0.88, 1, 48); sg.rotateX(-Math.PI / 2);
         for (let i = 0; i < 6; i++) {
             const m = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
@@ -91,6 +101,47 @@ const Fx = (() => {
         for (const r of ripples) r.m.visible = false;
         for (const s of shocks) s.m.visible = false;
         for (const l of lights) { l.t = 0; l.l.intensity = 0; }
+        selfRing(0, 0, null, 0);
+    }
+
+    // Per frame: the ring round the local player showing how far their footsteps carry
+    // (`range` metres; 0 = silent; null = none: dead, first person, watching someone else).
+    // It is re-measured every `every` seconds, and each time waves run out to it.
+    function selfRing(x, z, range, dt) {
+        const R = C().hearing.selfRing, S = self;
+        if (!(range >= 0)) {
+            S.edge.visible = false; for (const w of S.waves) { w.t = 1e9; w.m.visible = false; }
+            S.r = S.target = S.alpha = S.t = 0;
+            return;
+        }
+        S.t -= dt;
+        if (S.t <= 0) {
+            S.t = R.every;
+            S.target = range;
+            if (range > 0) {
+                let n = 0;
+                for (const w of S.waves) {
+                    if (n >= R.waves) break;
+                    if (w.t < R.grow) continue; // still running
+                    w.t = -n * R.gap; w.r = range; n++;
+                }
+            }
+        }
+        const k = 1 - Math.exp(-R.ease * dt);
+        if (S.target > 0) S.r += (S.target - S.r) * (S.r > 0.1 ? k : 1);
+        S.alpha += ((S.target > 0 ? 1 : 0) - S.alpha) * k;
+        S.edge.visible = S.alpha > 0.02 && S.r > 0.3;
+        S.edge.position.set(x, 0.05, z); S.edge.scale.set(S.r, 1, S.r);
+        S.edge.material.opacity = 0.3 * S.alpha;
+        for (const w of S.waves) {
+            w.t += dt;
+            const p = w.t / R.grow;
+            w.m.visible = p >= 0 && p < 1;
+            if (!w.m.visible) continue;
+            const r = w.r * (0.1 + 0.9 * (1 - (1 - p) * (1 - p)));
+            w.m.position.set(x, 0.05, z); w.m.scale.set(r, 1, r);
+            w.m.material.opacity = 0.42 * (1 - p) * Math.min(1, p * 6);
+        }
     }
 
     // ---- particles ----
@@ -183,8 +234,9 @@ const Fx = (() => {
     const BLOOD = [0x6e0b0b, 0x8a1010, 0x520707, 0x7a1a0e];
     const GREEN = [0x6a8a1a, 0x8aa82a, 0x4e6a12];
     // noFlash: the shooter's own first-person view draws its flash itself.
-    function shot(ev, visible, noFlash) {
-        const a = ev.aim, dx = Math.cos(a), dz = Math.sin(a), off = 0.42 + ev.len + (ev.suppressed ? 0.3 : 0.12);
+    // `scale`: how much larger than life the figures are drawn (the flash sits at their muzzle).
+    function shot(ev, visible, noFlash, scale = 1) {
+        const a = ev.aim, dx = Math.cos(a), dz = Math.sin(a), off = (0.42 + ev.len + (ev.suppressed ? 0.3 : 0.12)) * scale;
         const mx = ev.x + dx * off, mz = ev.z + dz * off;
         if (!visible) return;
         const big = ev.sound === 'shotgun' || ev.sound === 'marksman';
@@ -192,7 +244,7 @@ const Fx = (() => {
         if (!ev.suppressed) light(mx, 1.5, mz, 0xffb060, big ? 30 : 16, 9, 0.07);
         if (!ev.suppressed && !noFlash) {
             const f = flashes[flashI++ % flashes.length];
-            f.m.position.set(mx + dx * 0.2, 1.15, mz + dz * 0.2); f.m.rotation.y = -a;
+            f.m.position.set(mx + dx * 0.2, 1.15 * scale, mz + dz * 0.2); f.m.rotation.y = -a;
             const w = rnd(0.45, 0.7) * (big ? 1.4 : 1);
             f.m.scale.set(rnd(0.8, 1.2) * (big ? 1.6 : 1), w, w);
             f.t = 0.05; f.m.visible = true;
@@ -372,5 +424,5 @@ const Fx = (() => {
         }
     }
 
-    return { init, reset, update, shot, blood, armorSpark, impact, gib, bodyPool, explosion, emerge, dust, sparkle, ripple, decal, light, tagBullets, BLOOD, GREEN };
+    return { init, reset, update, selfRing, shot, blood, armorSpark, impact, gib, bodyPool, explosion, emerge, dust, sparkle, ripple, decal, light, tagBullets, BLOOD, GREEN };
 })();

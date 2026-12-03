@@ -113,7 +113,7 @@ const Figures = (() => {
         const shadow = new THREE.Mesh(new THREE.CircleGeometry(u.r * 1.25, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
         shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.02;
         g.add(shadow);
-        return { id: u.id, kind: u.kind, group: g, mats, shadow, flash: 0, punch: 0, tiltX: 0, tiltZ: 0, walk: Math.random() * 6, dead: false, bar: null, laser: null, scale: 1 };
+        return { id: u.id, kind: u.kind, group: g, mats, shadow, flash: 0, punch: 0, tiltX: 0, tiltZ: 0, walk: Math.random() * 6, dead: false, bar: null, laser: null, scale: 1, vs: 1 };
     }
 
     // ---- live figures ----
@@ -150,11 +150,12 @@ const Figures = (() => {
         }
         const b = f.bar;
         b.group.visible = true;
+        const sc = f.scale * f.vs;
         if (view.fps) {
-            b.group.position.set(f.group.position.x, 2.2 * f.scale, f.group.position.z);
+            b.group.position.set(f.group.position.x, 2.2 * sc, f.group.position.z);
             b.group.quaternion.copy(view.camera.quaternion);
         } else {
-            b.group.position.set(f.group.position.x, 2.6 * f.scale, f.group.position.z - 0.9 * f.scale);
+            b.group.position.set(f.group.position.x, 2.6 * sc, f.group.position.z - 0.9 * sc);
             b.group.rotation.set(-Math.PI / 2, 0, 0);
         }
         const k = M.clamp(u.hp / u.maxHp, 0, 1);
@@ -171,20 +172,20 @@ const Figures = (() => {
             f.laser.frustumCulled = false;
             scene.add(f.laser);
         }
-        const dx = Math.cos(aim), dz = Math.sin(aim), s0 = u.r + u.weapons[u.cur].s.len + 0.3;
+        const k = f.vs, dx = Math.cos(aim), dz = Math.sin(aim), s0 = (u.r + u.weapons[u.cur].s.len + 0.3) * k;
         const d = GameMap.raycast(world.map, x, z, dx, dz, 30, GameMap.shotBlock);
         const p = f.laser.geometry.attributes.position.array;
-        p[0] = x + dx * s0; p[1] = 1.18; p[2] = z + dz * s0; p[3] = x + dx * d; p[4] = 1.0; p[5] = z + dz * d;
+        p[0] = x + dx * s0; p[1] = 1.18 * k; p[2] = z + dz * s0; p[3] = x + dx * d; p[4] = 1.0; p[5] = z + dz * d;
         f.laser.geometry.attributes.position.needsUpdate = true;
         f.laser.visible = d > s0;
     }
 
     // Per frame: place, pose and show or hide every figure.
     // visible(u) says whether the local screen may show that unit.
-    // view: { fps, camera, hideId } — in first person the local body is hidden
-    // and health bars face the camera.
+    // view: { fps, camera, hideId, scale } — in first person the local body is hidden
+    // and health bars face the camera; from above every figure is drawn `scale` times life size.
     function update(world, alpha, dt, visible, localId, view = { fps: false }) {
-        const live = new Set();
+        const live = new Set(), vs = view.fps ? 1 : view.scale || 1;
         for (const u of world.units) {
             live.add(u.id);
             const f = get(u);
@@ -197,8 +198,9 @@ const Figures = (() => {
             f.punch = Math.max(0, f.punch - dt * 7);
             f.tiltX *= Math.exp(-dt * 9); f.tiltZ *= Math.exp(-dt * 9);
             for (const m of f.mats) m.emissive.setScalar(f.flash * 0.9);
-            const sc = f.scale * (1 + f.punch * 0.12);
-            f.group.scale.set(sc, f.scale * (1 - f.punch * 0.06), sc);
+            f.vs = vs;
+            const sc = f.scale * vs * (1 + f.punch * 0.12);
+            f.group.scale.set(sc, f.scale * vs * (1 - f.punch * 0.06), sc);
             const speed = Math.hypot(u.vx, u.vz);
             f.walk += speed * dt * (u.kind === 'zombie' ? 2.2 : 2.6) / f.scale;
             const swing = Math.sin(f.walk) * Math.min(1, speed / 2.5);
@@ -210,7 +212,7 @@ const Figures = (() => {
         }
         // Units gone from the world (dead zombies) were handed to `die`; anything else left is dropped.
         for (const [id, f] of figs) if (!live.has(id) && !f.dead) { scene.remove(f.group); if (f.bar) scene.remove(f.bar.group); figs.delete(id); }
-        updateCorpses(dt);
+        updateCorpses(dt, vs);
     }
 
     function poseSoldier(f, u, aim, speed, swing, dt) {
@@ -258,7 +260,7 @@ const Figures = (() => {
         f.torso.position.y = 0.66 + Math.abs(swing) * 0.04;
         // Rising from the ground, or about to burst.
         f.group.position.y = u.spawnT > 0 ? -1.7 * (u.spawnT / 0.9) : 0;
-        if (st === 'fuse') { const p = 1 + Math.abs(Math.sin(performance.now() * 0.03)) * 0.25; f.group.scale.set(f.scale * p, f.scale * p, f.scale * p); }
+        if (st === 'fuse') { const p = 1 + Math.abs(Math.sin(performance.now() * 0.03)) * 0.25; f.group.scale.setScalar(f.scale * f.vs * p); }
     }
 
     // ---- weapon events (shared with the first-person view model) ----
@@ -303,11 +305,12 @@ const Figures = (() => {
         return f;
     }
     const tmpQ = new THREE.Quaternion();
-    function updateCorpses(dt) {
+    function updateCorpses(dt, vs) {
         const life = C().feel.corpseTime;
         for (let i = corpses.length - 1; i >= 0; i--) {
             const c = corpses[i];
             c.t += dt;
+            c.f.group.scale.setScalar(c.f.scale * vs); // follows a change of view
             const p = Math.min(1, c.t / 0.45), e = p * p;
             tmpQ.setFromAxisAngle(c.axis, e * Math.PI / 2 * 0.98);
             c.f.group.quaternion.copy(tmpQ).multiply(c.q0);

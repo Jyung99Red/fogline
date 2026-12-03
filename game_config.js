@@ -67,7 +67,10 @@ const gameConfig = {
         demo: { halfWidth: 21, follow: 1.2, lookAhead: 0, switchEvery: 14 },
         // On a phone the camera stays centred on you (0) instead of leading the aim (1),
         // single shots do not shake it, and other shakes are scaled by touchShake.
-        touchLead: 0, touchShake: 0.5
+        touchLead: 0, touchShake: 0.5,
+        // From above, soldiers and zombies are drawn this much larger than life
+        // (only the picture: bodies and hits keep their sizes); first person is 1.
+        figureScale: 1.3
     },
 
     // First person. Look speeds are radians per pixel at sensitivity 1.
@@ -130,7 +133,11 @@ const gameConfig = {
         markerJitter: 0.5,   // a heard noise is drawn this far off its true spot
         markerLife: 1.3,
         flyby: 2.4,          // an enemy round passing this close to you is heard going by ...
-        supersonic: 80       // ... as a sharp crack if it flies at least this fast (m/s), else as a whiz
+        supersonic: 80,      // ... as a sharp crack if it flies at least this fast (m/s), else as a whiz
+        // From above, a ring round you shows how far your footsteps carry now: it is
+        // re-measured every `every` seconds, and each time `waves` rings run out to it
+        // over `grow` seconds, `gap` seconds apart, like a sound wave.
+        selfRing: { every: 1, grow: 0.75, waves: 2, gap: 0.16, ease: 6 }
     },
 
     zone: {

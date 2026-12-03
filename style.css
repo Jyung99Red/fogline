@@ -139,8 +139,10 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .sb { position: relative; height: 5px; background: rgba(255, 255, 255, 0.08); }
 .sb::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgba(7, 9, 11, 0.9) calc(10% - 1px) 10%); }
 .sb i { display: block; height: 100%; background: #cdd5dc; transition: width .2s; }
-.stat.up .sb i { background: var(--good); } .stat.up em { color: var(--good); }
-.stat.down .sb i { background: var(--danger); } .stat.down em { color: var(--danger); }
+/* What the attachments change: added in green, or taken away in red (the white is what is left). */
+.sb b { position: absolute; top: 0; bottom: 0; }
+.stat.up .sb b { background: var(--good); } .stat.up em { color: var(--good); }
+.stat.down .sb b { background: var(--danger); } .stat.down em { color: var(--danger); }
 
 .bottombar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; }
 .actions { display: flex; gap: 8px; }

@@ -163,7 +163,7 @@ const App = (() => {
             switch (e.t) {
                 case 'shot': {
                     const local = e.id === localId && state === 'play', vis = visible(e.id);
-                    Fx.shot(e, vis, local && fps);
+                    Fx.shot(e, vis, local && fps, fps ? 1 : C().camera.figureScale);
                     Figures.fire(e.id, Math.min(2.2, e.kick / 0.07));
                     const d = Math.hypot(e.x - v.x, e.z - v.z);
                     if (local || d < (e.suppressed ? 12 : 42)) {
@@ -397,11 +397,14 @@ const App = (() => {
         // Who and what may be drawn.
         const visible = u => u.team === team || (u.kind === 'soldier' && !u.alive) || seen.has(u.id);
         const alpha = loop.alpha();
-        Figures.update(world, alpha, simDt, visible, state === 'play' ? localId : -1, { fps, camera: WorldView.camera, hideId: fps ? localId : -1 });
+        Figures.update(world, alpha, simDt, visible, state === 'play' ? localId : -1, { fps, camera: WorldView.camera, hideId: fps ? localId : -1, scale: C().camera.figureScale });
         const viewers = world.units.filter(u => u.kind === 'soldier' && u.alive && u.team === team).slice(0, 2)
             .map(u => ({ unit: u, x: M.lerp(u.px, u.x, alpha), z: M.lerp(u.pz, u.z, alpha), aim: u.id === localId && state === 'play' && cmd.aim !== null ? cmd.aim : u.aim }));
         WorldView.renderVision(world, viewers);
         Fx.update(world, alpha, dt, simDt, team);
+        // From above, a ring round you as far as your footsteps carry.
+        const ringOn = state === 'play' && !fps && me && me.alive && v === me;
+        Fx.selfRing(me ? M.lerp(me.px, me.x, alpha) : 0, me ? M.lerp(me.pz, me.z, alpha) : 0, ringOn ? Sim.stepLoudness(me.speedNow) * C().hearing.stepRange : null, dt);
         const fx = M.lerp(v.px, v.x, alpha), fz = M.lerp(v.pz, v.z, alpha);
         if (fps) {
             // The eye, its kick and the view model all follow the local figure's weapon pose.

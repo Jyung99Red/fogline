@@ -38,21 +38,27 @@ const Menu = (() => {
         render();
     }
 
-    // Stat bars: each 0..1 against the best gun.
+    // Stat rows: [name, base, now, label], `base` without attachments and `now` with
+    // them, each 0..1 and higher is better. Ratings against the best gun use the
+    // same scale for both (and stretch it when attachments go past that gun).
     function bars(type, mods) {
-        const s = Weapons.stats(type, mods), all = GUNS().map(t => Weapons.stats(t, {}));
-        const dps = x => (x.dmg * x.pellets) / x.interval, max = f => Math.max(...all.map(f));
+        const b = Weapons.stats(type, {}), s = Weapons.stats(type, mods), all = GUNS().map(t => Weapons.stats(t, {}));
+        const dps = x => (x.dmg * x.pellets) / x.interval;
+        const rel = f => { const top = Math.max(f(s), ...all.map(f)); return [f(b) / top, f(s) / top]; };
+        const reloadTime = x => (x.shell ? x.reloadStart + x.mag * x.reload : x.reload);
+        const inacc = x => x.spread + x.bloomMax * 0.5, worst = Math.max(...all.map(inacc), inacc(s));
+        const vision = x => (C().vision.range * x.visionRange) / 25;
         return [
-            ['伤害', (s.dmg * s.pellets) / max(x => x.dmg * x.pellets), `${Math.round(s.dmg)}${s.pellets > 1 ? '×' + s.pellets : ''}`],
-            ['射速', (1 / s.interval) / max(x => 1 / x.interval), `${Math.round(60 / s.interval)}/分`],
-            ['火力', dps(s) / max(dps), `${Math.round(dps(s))}/秒`],
-            ['精准', 1 - Math.min(1, (s.spread + s.bloomMax * 0.5) / max(x => x.spread + x.bloomMax * 0.5)), `${(s.spread / M.DEG).toFixed(1)}°`],
-            ['射程', s.range / max(x => x.range), `${Math.round(s.range)}m`],
-            ['弹匣', s.mag / max(x => x.mag), s.free ? `${s.mag} · 弹药无限` : `${s.mag}`],
+            ['伤害', ...rel(x => x.dmg * x.pellets), `${Math.round(s.dmg)}${s.pellets > 1 ? '×' + s.pellets : ''}`],
+            ['射速', ...rel(x => 1 / x.interval), `${Math.round(60 / s.interval)}/分`],
+            ['火力', ...rel(dps), `${Math.round(dps(s))}/秒`],
+            ['精准', 1 - Math.min(1, inacc(b) / worst), 1 - Math.min(1, inacc(s) / worst), `${(s.spread / M.DEG).toFixed(1)}°`],
+            ['射程', ...rel(x => x.range), `${Math.round(s.range)}m`],
+            ['弹匣', ...rel(x => x.mag), s.free ? `${s.mag} · 弹药无限` : `${s.mag}`],
             // A shell-by-shell gun is rated by a full reload from empty.
-            ['换弹', 1 - (s.shell ? s.reloadStart + s.mag * s.reload : s.reload) / 3.5, s.shell ? `逐发 ${s.reload.toFixed(2)}s` : `${s.reload.toFixed(1)}s`],
-            ['视野', (C().vision.range * s.visionRange) / 25, `${Math.round(C().vision.range * s.visionRange)}m / ${Math.round(C().vision.fov * s.visionFov)}°`],
-            ['隐蔽', 1.08 - s.noise / C().hearing.shotRange, `枪声 ${Math.round(s.noise)}m`]
+            ['换弹', 1 - reloadTime(b) / 3.5, 1 - reloadTime(s) / 3.5, s.shell ? `逐发 ${s.reload.toFixed(2)}s` : `${s.reload.toFixed(1)}s`],
+            ['视野', vision(b), vision(s), `${Math.round(C().vision.range * s.visionRange)}m / ${Math.round(C().vision.fov * s.visionFov)}°`],
+            ['隐蔽', 1.08 - b.noise / C().hearing.shotRange, 1.08 - s.noise / C().hearing.shotRange, `枪声 ${Math.round(s.noise)}m`]
         ];
     }
 
@@ -100,10 +106,14 @@ const Menu = (() => {
         $('smith-desc').innerHTML = m
             ? `<b>${C().mods[focus][m].name}</b><i>+1：${Weapons.describe(focus, m, 1)}</i><br><span>局内再捡同款升 +2：${Weapons.describe(focus, m, 2)}</span>`
             : '点选配件查看效果 · 局内再捡到同款配件可升到 +2';
-        const base = bars(tab, {});
-        $('smith-stats').innerHTML = bars(tab, mods).map(([name, v, label], i) => {
-            const d = v - base[i][1], cls = Math.abs(d) < 0.005 ? '' : d > 0 ? 'up' : 'down';
-            return `<div class="stat ${cls}"><span>${name}</span><div class="sb"><i style="width:${M.clamp(v, 0.03, 1) * 100}%"></i></div><em>${label}</em></div>`;
+        // The bar: white up to the gun's own value, then the attachments' change on top
+        // of it in green (better) or cut out of it in red (worse).
+        const pct = x => `${(M.clamp(x, 0.03, 1) * 100).toFixed(1)}%`;
+        $('smith-stats').innerHTML = bars(tab, mods).map(([name, b, v, label]) => {
+            const d = M.clamp(v, 0.03, 1) - M.clamp(b, 0.03, 1), cls = Math.abs(d) < 0.005 ? '' : d > 0 ? 'up' : 'down';
+            const lo = Math.min(b, v), hi = Math.max(b, v);
+            const delta = cls ? `<b style="left:${pct(lo)};width:calc(${pct(hi)} - ${pct(lo)})"></b>` : '';
+            return `<div class="stat ${cls}"><span>${name}</span><div class="sb"><i style="width:${pct(lo)}"></i>${delta}</div><em>${label}</em></div>`;
         }).join('');
     }
 

@@ -97,7 +97,7 @@ const Hud = (() => {
     const PING = { step: '#ffa040', shot: '#ff4040', shotQuiet: '#ff9a9a', zstep: '#9cff6a', groan: '#7cff4a', blast: '#ff9a40', supply: '#ffe066' };
 
     // Per frame. `v`: the soldier the screen follows, `me` the local one.
-    // view: { fps, yaw, fov (vertical, radians) }.
+    // view: { fps, yaw, fov (vertical, radians), round (online: '1/3', else null) }.
     function update(dt, w, v, me, visibleIds, view) {
         frame++;
         const u = me;
@@ -149,6 +149,8 @@ const Hud = (() => {
                     : z.state === 'shrink' ? ['安全区收缩中', clock(z.t), 'main warn'] : ['安全区', '已闭合', 'main warn'],
                 ['击杀', u.stats.kills]
             ];
+            // An online match: which round this is.
+            if (view.round) cells.unshift(['局', view.round]);
         } else if (w.waves) {
             const W = w.waves;
             cells = [

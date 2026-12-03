@@ -8,15 +8,23 @@ const Sim = (() => {
     const C = () => gameConfig;
     const IDLE = { mx: 0, mz: 0, aim: null, fire: false, reload: false, swap: false, interact: false, sneak: false };
 
+    // opts: { mode: 'ffa' | 'duo' | 'zombie', map: a key of gameConfig.maps
+    // (medium if none), difficulty, seed, loadout } and, for a match set up by
+    // slots (online): players: four { kind: 'human' | 'ai' | 'empty', name,
+    // pistol: attachments } and localSlot, the slot this machine plays.
+    // The same opts and seed build the same world on every machine.
     function create(opts) {
-        const map = GameMap.build(C().map.quadrant);
+        const mapId = C().maps[opts.map] ? opts.map : 'medium', mapCfg = C().maps[mapId];
+        const map = GameMap.build(mapCfg.quadrant);
         const seed = opts.seed ?? ((Math.random() * 4294967296) >>> 0);
         const w = {
-            opts, mode: opts.mode, map, seed, rng: M.rng(seed), time: 0, tick: 0,
+            opts, mode: opts.mode, mapId, mapCfg, map, seed, rng: M.rng(seed), time: 0, tick: 0,
             units: [], byId: new Map(), bullets: [], pickups: [], events: [], noises: [],
-            nextId: 1, over: false, result: null, zone: null, waves: null, flow: null, localId: 0
+            nextId: 1, over: false, result: null, zone: null, waves: null, flow: null, localId: 0,
+            // Counts changes to the pick-ups on the floor (a host resends them when it moves).
+            pickupRev: 0
         };
-        if (opts.mode === 'zombie') setupZombie(w); else setupPvp(w);
+        if (opts.mode === 'zombie') setupZombie(w); else if (opts.players) setupSlots(w); else setupPvp(w);
         return w;
     }
     const unit = (w, id) => w.byId.get(id);
@@ -32,7 +40,8 @@ const Sim = (() => {
             weapons: [o.primary || null, o.sidearm || Weapons.make('pistol')], cur: o.primary ? 0 : 1, swapT: 0, heal: 0,
             mags: o.mags || 0,
             stepAcc: 0, speedNow: 0, sneaking: false, inBush: false, revealT: 0, firing: false,
-            stats: { kills: 0, damage: 0 }, lastHitBy: 0, lastHitT: -99, place: 0, seen: new Set(), brain: null
+            stats: { kills: 0, damage: 0 }, lastHitBy: 0, lastHitT: -99, place: 0, seen: new Set(), brain: null,
+            slot: o.slot ?? -1
         };
         u.pa = u.aim;
         if (u.isBot) u.brain = Bot.brain(w, u, w.opts.difficulty || 'normal');
@@ -71,6 +80,36 @@ const Sim = (() => {
         w.localId = w.units[0].id;
         spawnLoot(w, C().loot.chance);
         w.zone = Zone.create(w);
+    }
+
+    // Four slots (online): each a human, a bot or nobody. Every side lands in
+    // a corner drawn at random, so teammates may start in opposite corners.
+    // Free-for-all: each slot is its own side; 2v2: slots 0-1 against 2-3.
+    function setupSlots(w) {
+        const rng = w.rng, spawns = w.map.spawns, corners = rng.shuffle([0, 1, 2, 3]);
+        const names = rng.shuffle([...C().botNames]), armed = C().startWithPrimary[w.mode];
+        w.opts.players.forEach((p, slot) => {
+            if (!p || p.kind === 'empty') return;
+            const at = spawns[corners[slot]], isBot = p.kind !== 'human';
+            addSoldier(w, {
+                slot, team: w.mode === 'duo' ? (slot < 2 ? 0 : 1) : slot, x: at.x, z: at.z, isBot,
+                name: isBot ? names[slot] : String(p.name || `玩家${slot + 1}`).slice(0, 12), mags: C().ammo.start.pvp,
+                primary: armed ? botWeapon(w) : null,
+                sidearm: Weapons.make('pistol', isBot ? botMods(w) : Weapons.cleanMods(p.pistol))
+            });
+        });
+        const mine = w.units.find(u => u.slot === w.opts.localSlot);
+        w.localId = mine ? mine.id : 0;
+        spawnLoot(w, C().loot.chance);
+        w.zone = Zone.create(w);
+    }
+    // A human gone from the match: a bot plays on in its place.
+    function botify(w, id) {
+        const u = unit(w, id);
+        if (!u || u.isBot) return;
+        u.isBot = true;
+        u.brain = Bot.brain(w, u, w.opts.difficulty || 'normal');
+        u.brain.lootUntil = 0;
     }
 
     function setupZombie(w) {
@@ -112,12 +151,12 @@ const Sim = (() => {
     }
     function addPickup(w, p) {
         p.id = w.nextId++; p.born = w.time;
-        w.pickups.push(p);
+        w.pickups.push(p); w.pickupRev++;
         return p;
     }
     function removePickup(w, p) {
         const i = w.pickups.indexOf(p);
-        if (i >= 0) w.pickups.splice(i, 1);
+        if (i >= 0) { w.pickups.splice(i, 1); w.pickupRev++; }
     }
     function pickupLabel(p) {
         if (p.kind === 'weapon') return Weapons.label(p.weapon);
@@ -146,13 +185,13 @@ const Sim = (() => {
                 // Take what fits; the rest stays on the floor.
                 const take = Math.min(p.mags, Math.floor(C().ammo.max - u.mags + 1e-6));
                 if (take <= 0) continue;
-                u.mags += take; p.mags -= take;
+                u.mags += take; p.mags -= take; w.pickupRev++;
                 w.events.push({ t: 'pickup', id: u.id, kind: 'ammo', label: `弹匣 ×${take}`, x: p.x, z: p.z });
                 if (p.mags <= 0) w.pickups.splice(i, 1);
                 continue;
             }
             if (!useItem(w, u, p.item)) continue;
-            w.pickups.splice(i, 1);
+            w.pickups.splice(i, 1); w.pickupRev++;
             w.events.push({ t: 'pickup', id: u.id, kind: 'item', item: p.item, label: pickupLabel(p), x: p.x, z: p.z });
         }
     }
@@ -233,18 +272,8 @@ const Sim = (() => {
             if (u.hp >= u.maxHp) u.heal = 0;
         }
 
-        // Movement: how far the stick is pushed sets the speed; the sneak key holds it to sneak speed.
-        const mx = inp.mx || 0, mz = inp.mz || 0, ml = Math.min(1, Math.hypot(mx, mz)), moving = ml > STICK_DEAD;
-        const speed = moving ? moveSpeed(ml, inp.sneak) : 0, sneak = moving && speed <= U.sneakSpeed * 1.05;
-        const len = Math.hypot(mx, mz) || 1;
-        const tvx = moving ? (mx / len) * speed : 0, tvz = moving ? (mz / len) * speed : 0;
-        const ax = tvx - u.vx, az = tvz - u.vz, al = Math.hypot(ax, az), maxA = U.accel * dt;
-        if (al > maxA) { u.vx += (ax / al) * maxA; u.vz += (az / al) * maxA; } else { u.vx = tvx; u.vz = tvz; }
-        u.x += u.vx * dt; u.z += u.vz * dt;
-        GameMap.collide(w.map, u);
-        u.inBush = GameMap.isBush(w.map, u.x, u.z);
-        const sp = Math.hypot(u.vx, u.vz);
-        u.speedNow = sp; u.sneaking = sneak;
+        moveSoldier(w, u, inp, dt);
+        const sp = u.speedNow;
         u.stepAcc += sp * dt;
         if (u.stepAcc >= U.stride) {
             u.stepAcc -= U.stride;
@@ -252,7 +281,6 @@ const Sim = (() => {
             if (loud > 0) Perception.noise(w, u, 'step', C().hearing.stepRange * loud);
             else w.events.push({ t: 'quietStep', id: u.id, x: u.x, z: u.z });
         }
-        if (inp.aim !== null && inp.aim !== undefined && Number.isFinite(inp.aim)) u.aim = M.wrap(inp.aim);
 
         // Weapon.
         const wpn = u.weapons[u.cur], s = wpn.s;
@@ -300,6 +328,24 @@ const Sim = (() => {
         autoPickup(w, u);
     }
 
+    // Movement and aim alone: how far the stick is pushed sets the speed; the
+    // sneak key holds it to sneak speed. A guest also runs this for its own
+    // soldier, to move at once instead of waiting for the host.
+    function moveSoldier(w, u, inp, dt) {
+        const U = C().unit;
+        const mx = inp.mx || 0, mz = inp.mz || 0, ml = Math.min(1, Math.hypot(mx, mz)), moving = ml > STICK_DEAD;
+        const speed = moving ? moveSpeed(ml, inp.sneak) : 0, sneak = moving && speed <= U.sneakSpeed * 1.05;
+        const len = Math.hypot(mx, mz) || 1;
+        const tvx = moving ? (mx / len) * speed : 0, tvz = moving ? (mz / len) * speed : 0;
+        const ax = tvx - u.vx, az = tvz - u.vz, al = Math.hypot(ax, az), maxA = U.accel * dt;
+        if (al > maxA) { u.vx += (ax / al) * maxA; u.vz += (az / al) * maxA; } else { u.vx = tvx; u.vz = tvz; }
+        u.x += u.vx * dt; u.z += u.vz * dt;
+        GameMap.collide(w.map, u);
+        u.inBush = GameMap.isBush(w.map, u.x, u.z);
+        u.speedNow = Math.hypot(u.vx, u.vz); u.sneaking = sneak;
+        if (inp.aim !== null && inp.aim !== undefined && Number.isFinite(inp.aim)) u.aim = M.wrap(inp.aim);
+    }
+
     // Walking speed for a stick pushed `ml` (0..1): none inside the dead zone,
     // rising in a straight line to a run at unit.fullStick; `sneak` caps it at sneak speed.
     const STICK_DEAD = 0.08;
@@ -336,7 +382,7 @@ const Sim = (() => {
         wpn.ammo--; wpn.cd = s.interval; u.firing = true;
         const moving = Math.min(1, u.speedNow / U.runSpeed);
         const spread = s.spread + s.moveSpread * moving + wpn.bloom;
-        const dmg = s.dmg, first = w.nextId;
+        const dmg = s.dmg, first = w.nextId, pellets = [];
         for (let i = 0; i < s.pellets; i++) {
             const a = s.pellets > 1
                 ? u.aim + ((i + 0.5) / s.pellets - 0.5) * 2 * spread + rng.gauss() * spread * 0.15
@@ -347,12 +393,15 @@ const Sim = (() => {
                 travel: 0, range: s.range * (s.pellets > 1 ? rng.range(0.85, 1.05) : 1), dmg, knock: s.knock,
                 armorMul: s.armorMul, fleshMul: s.fleshMul, pierce: s.pierce, hits: null, start: u.r + s.len * 0.6
             });
+            // Each pellet's line, so a guest can draw the same rounds.
+            const b = w.bullets[w.bullets.length - 1];
+            pellets.push([round(b.dx, 4), round(b.dz, 4), round(b.speed, 2), round(b.range, 2)]);
         }
         wpn.bloom = Math.min(s.bloomMax, wpn.bloom + s.bloom);
         if (s.selfKnock) { u.vx -= Math.cos(u.aim) * s.selfKnock; u.vz -= Math.sin(u.aim) * s.selfKnock; }
         if (!s.suppressed) u.revealT = C().vision.shotReveal;
         Perception.noise(w, u, s.suppressed ? 'shotQuiet' : 'shot', s.noise);
-        w.events.push({ t: 'shot', id: u.id, x: u.x, z: u.z, aim: u.aim, weapon: s.type, sound: s.sound, suppressed: s.suppressed, shake: s.shake, kick: s.kick, len: s.len, first, count: s.pellets });
+        w.events.push({ t: 'shot', id: u.id, x: u.x, z: u.z, aim: u.aim, weapon: s.type, sound: s.sound, suppressed: s.suppressed, shake: s.shake, kick: s.kick, len: s.len, first, count: s.pellets, team: u.team, start: round(u.r + s.len * 0.6, 3), pellets });
     }
 
     function stepBullets(w, dt) {
@@ -374,7 +423,7 @@ const Sim = (() => {
                 b.x += b.dx * bestT; b.z += b.dz * bestT; b.travel += bestT;
                 damage(w, best, b.dmg, {
                     srcId: b.owner, dir: { x: b.dx, z: b.dz }, knock: b.knock, armorMul: b.armorMul, fleshMul: b.fleshMul,
-                    weapon: b.weapon, kind: b.kind, x: b.x, z: b.z
+                    weapon: b.weapon, kind: b.kind, x: b.x, z: b.z, bullet: b.id
                 });
                 if (b.pierce > 0 && best.kind === 'zombie') {
                     b.pierce--; b.dmg *= 0.75;
@@ -386,7 +435,7 @@ const Sim = (() => {
             }
             if (wallD < move) {
                 b.x += b.dx * wallD; b.z += b.dz * wallD;
-                w.events.push({ t: 'impact', x: b.x, z: b.z, nx, nz, kind: b.kind, owner: b.owner, tile: GameMap.at(map, GameMap.hit.ix, GameMap.hit.iz) });
+                w.events.push({ t: 'impact', x: b.x, z: b.z, nx, nz, kind: b.kind, owner: b.owner, bid: b.id, tile: GameMap.at(map, GameMap.hit.ix, GameMap.hit.iz) });
                 w.bullets.splice(i, 1);
                 continue;
             }
@@ -399,7 +448,7 @@ const Sim = (() => {
     }
 
     // ---- damage ----
-    // o: { srcId, dir: {x, z}, knock, armorMul, fleshMul, weapon, kind, x, z }
+    // o: { srcId, dir: {x, z}, knock, armorMul, fleshMul, weapon, kind, x, z, bullet (its id) }
     function damage(w, t, amount, o) {
         if (!t.alive || amount <= 0) return;
         let dmg = amount, toArmor = 0;
@@ -423,7 +472,8 @@ const Sim = (() => {
         const killed = t.hp <= 0;
         w.events.push({
             t: 'hit', id: t.id, src: o.srcId, x: o.x ?? t.x, z: o.z ?? t.z, dx: o.dir ? o.dir.x : 0, dz: o.dir ? o.dir.z : 0,
-            dmg: toHp + toArmor, armor: toArmor > 0 && toHp <= 0, killed, kind: t.kind, ztype: t.ztype, weapon: o.weapon, how: o.kind
+            dmg: toHp + toArmor, hp: toHp, armor: toArmor > 0 && toHp <= 0, killed, kind: t.kind, ztype: t.ztype, weapon: o.weapon, how: o.kind,
+            bid: o.bullet
         });
         if (t.kind === 'zombie') Zombies.onHit(w, t, dmg, o);
         else if (t.brain) Bot.onHit(w, t, o);
@@ -498,7 +548,10 @@ const Sim = (() => {
         if (teams.size <= 1) {
             const winner = teams.size ? [...teams][0] : -1;
             for (const u of w.units) if (u.kind === 'soldier' && u.team === winner) u.place = 1;
-            finish(w, { winner, win: winner === me.team, place: me.team === winner ? 1 : me.place, kills: me.stats.kills, damage: Math.round(me.stats.damage), time: w.time });
+            // `winner` is the side left standing (-1: nobody); the rest is the local soldier's.
+            finish(w, me
+                ? { winner, win: winner === me.team, place: me.team === winner ? 1 : me.place, kills: me.stats.kills, damage: Math.round(me.stats.damage), time: w.time }
+                : { winner, win: false, place: 0, kills: 0, damage: 0, time: w.time });
         }
     }
     function finish(w, result) {
@@ -506,5 +559,7 @@ const Sim = (() => {
         w.events.push({ t: 'over', result });
     }
 
-    return { create, step, unit, local, damage, explode, addPickup, randomLoot, ammoBox, nearestInteract, pickupLabel, moveSpeed, stepLoudness, IDLE };
+    const round = (v, d) => { const k = 10 ** d; return Math.round(v * k) / k; };
+
+    return { create, step, unit, local, damage, explode, addPickup, randomLoot, ammoBox, nearestInteract, pickupLabel, moveSpeed, stepLoudness, moveSoldier, botify, IDLE };
 })();

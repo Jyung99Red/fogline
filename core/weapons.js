@@ -58,6 +58,13 @@ const Weapons = (() => {
         for (const slot of rng.shuffle([...SLOTS]).slice(0, count)) mods[slot] = rng.pick(Object.keys(gameConfig.mods[slot]));
         return mods;
     }
+    // Attachments named by someone else (another player's gunsmith): only real ones, one per slot.
+    function cleanMods(mods) {
+        const out = {};
+        if (!mods || typeof mods !== 'object') return out;
+        for (const slot of SLOTS) if (typeof mods[slot] === 'string' && Object.hasOwn(gameConfig.mods[slot], mods[slot])) out[slot] = mods[slot];
+        return out;
+    }
     const level = (w, slot) => (w.mods[slot] ? w.lv[slot] || 1 : 0);
     // Whether picking up attachment `id` for `slot` would change this gun (new, or a level to gain).
     const canTake = (w, slot, id) => w.mods[slot] !== id || level(w, slot) < MAX_LEVEL;
@@ -92,5 +99,5 @@ const Weapons = (() => {
     function spend(u, w, rounds) { if (!w.s.free) u.mags = Math.max(0, (u.mags || 0) - rounds / w.s.baseMag); }
     // Whether a gun can still shoot at all (loaded, or with rounds to load).
     const usable = (u, w) => !!w && (w.ammo > 0 || reserve(u, w) > 0);
-    return { SLOTS, MAX_LEVEL, levelFactor, stats, make, recompute, randomMods, level, canTake, modName, modShort, label, describe, reserve, spend, usable };
+    return { SLOTS, MAX_LEVEL, levelFactor, stats, make, recompute, randomMods, cleanMods, level, canTake, modName, modShort, label, describe, reserve, spend, usable };
 })();

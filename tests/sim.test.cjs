@@ -16,21 +16,28 @@ const run = code => JSON.parse(JSON.stringify(vm.runInContext(code, g)));
 
 test('the map is four equal corners, all ground reachable', () => {
     const r = run(`(() => {
-        const map = GameMap.build(gameConfig.map.quadrant);
-        const d = GameMap.flowField(map, [map.spawns[0]]);
-        const unreached = map.walkCells.filter(i => !(d[i] < Infinity)).length;
-        return { n: map.n, spawns: map.spawns.length, unreached, c: [map.center.x, map.center.z],
-            dists: map.spawns.map(s => Math.round(Math.hypot(s.x - map.center.x, s.z - map.center.z) * 100)) };
+        return Object.keys(gameConfig.maps).map(id => {
+            const map = GameMap.build(gameConfig.maps[id].quadrant);
+            const d = GameMap.flowField(map, [map.spawns[0]]);
+            const unreached = map.walkCells.filter(i => !(d[i] < Infinity)).length;
+            return { id, spawns: map.spawns.length, unreached,
+                dists: map.spawns.map(s => Math.round(Math.hypot(s.x - map.center.x, s.z - map.center.z) * 100)) };
+        });
     })()`);
-    assert.strictEqual(r.spawns, 4);
-    assert.strictEqual(r.unreached, 0);
-    assert.ok(r.dists.every(d => d === r.dists[0]), 'every spawn is as far from the centre');
+    for (const m of r) {
+        assert.strictEqual(m.spawns, 4, m.id);
+        assert.strictEqual(m.unreached, 0, m.id);
+        assert.ok(m.dists.every(d => d === m.dists[0]), `${m.id}: every spawn is as far from the centre`);
+    }
 });
 
 test('flow field and paths agree on reachability from every corner', () => {
     const r = run(`(() => {
-        const map = GameMap.build(gameConfig.map.quadrant), out = [];
-        for (const s of map.spawns) { const p = GameMap.findPath(map, s.x, s.z, map.center.x, map.center.z); out.push(p ? p.length : -1); }
+        const out = [];
+        for (const id of Object.keys(gameConfig.maps)) {
+            const map = GameMap.build(gameConfig.maps[id].quadrant);
+            for (const s of map.spawns) { const p = GameMap.findPath(map, s.x, s.z, map.center.x, map.center.z); out.push(p ? p.length : -1); }
+        }
         return out;
     })()`);
     assert.ok(r.every(n => n > 0));

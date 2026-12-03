@@ -6,50 +6,170 @@ const gameConfig = {
 
     map: {
         wallHeight: 2.2,
-        coverHeight: 0.95,
-        // One quarter of the arena, the top-left corner. The full 64 x 64 map
-        // is this quarter turned four times about the centre, so all four
-        // corner spawns are equal.
-        //   #  wall: blocks movement, bullets and sight
-        //   =  crate: blocks movement and bullets, not sight
-        //   "  bush: hides whoever stands in it
-        //   .  ground      ,  indoor floor
-        //   S  spawn       L  loot spot
-        quadrant: [
-            '################################',
-            '#.......................""""""..',
-            '#.........#.............""""""..',
-            '#..S...=..#..##########.........',
-            '#......=..#..#,,,,,,,,,...L.....',
-            '#.........#..#,,,,,,,,,.........',
-            '#.........#..,,,,,L,=,#.........',
-            '#..==........,,,,,,,,,#..#####..',
-            '#............#,==,,,,,#..#......',
-            '#............#,,,,,,,,#..#..=...',
-            '#.#####......####,,####..#......',
-            '#...............................',
-            '#.......................==....L.',
-            '#...........""".............#...',
-            '#.###,,###..""".#####.......#...',
-            '#.#,,,,,,#..""".#...........#...',
-            '#.#,L,,,,#......#.L.........#...',
-            '#.#,,,,,,,......#...=."""...#...',
-            '#.#,,,,,,,......#.....""".......',
-            '#.,,,,,,,#............""".......',
-            '#.#,,,,=,#......................',
-            '#.########..........##..........',
-            '#............................==.',
-            '#...L...........................',
-            '#......#...#####.....L..........',
-            '#"""...#........................',
-            '#"""...#..................==....',
-            '#"""...#.....==...........=.....',
-            '#......#........."""............',
-            '#...........L...."""..=.........',
-            '#................"""..=.........',
-            '#...............................'
-        ]
+        coverHeight: 0.95
     },
+
+    // The arenas. Each is one quarter, the top-left corner, turned four
+    // times about the centre, so all four corner spawns are equal:
+    //   #  wall: blocks movement, bullets and sight
+    //   =  crate: blocks movement and bullets, not sight
+    //   "  bush: hides whoever stands in it
+    //   .  ground      ,  indoor floor
+    //   S  spawn       L  loot spot
+    // `zone`: the safe zone's first radius (it covers the whole map) and its
+    // phases: wait, then shrink to `to` over `shrink` seconds; `dps` hurts
+    // anyone outside from that phase's shrink on.
+    // `ai`: bots search their own corner for `lootPhase` seconds (a random
+    // time between the two), staying within `home` metres of it, except that
+    // a bot with only its pistol goes `gunRadius` (in its own quarter) for a gun.
+    maps: {
+        small: {
+            name: '小地图',
+            zone: {
+                startRadius: 35,
+                phases: [
+                    { wait: 25, shrink: 15, to: 26, dps: 3 },
+                    { wait: 15, shrink: 12, to: 17, dps: 6 },
+                    { wait: 12, shrink: 10, to: 9, dps: 10 },
+                    { wait: 10, shrink: 9, to: 4, dps: 16 },
+                    { wait: 8, shrink: 8, to: 0, dps: 26 }
+                ]
+            },
+            ai: { lootPhase: [28, 45], home: 10, gunRadius: 19 },
+            quadrant: [
+                '########################',
+                '#.........""""..........',
+                '#..S...=..""""..........',
+                '#......=.......#######..',
+                '#..............#,,,,,#..',
+                '#..==..........,,,L,,#..',
+                '#..............#,,,=,,..',
+                '#.....#####....#,,,,,#..',
+                '#.....#........###,###..',
+                '#.....#..L..............',
+                '#.......................',
+                '#.###,,###...""".....==.',
+                '#.#,,,,,,#...""".....L..',
+                '#.#,,L,,,,..."""........',
+                '#.#,,,,,,#..............',
+                '#.####,###.......#......',
+                '#................#..=...',
+                '#..........==....#......',
+                '#...L...................',
+                '#"""..........L.....=...',
+                '#"""....#...............',
+                '#"""....#.......""".....',
+                '#.......#.......""".....',
+                '#.......................'
+            ]
+        },
+        medium: {
+            name: '中地图',
+            zone: {
+                startRadius: 46.5,
+                phases: [
+                    { wait: 35, shrink: 20, to: 36, dps: 3 },
+                    { wait: 20, shrink: 16, to: 24, dps: 6 },
+                    { wait: 16, shrink: 14, to: 13, dps: 10 },
+                    { wait: 12, shrink: 12, to: 5, dps: 16 },
+                    { wait: 10, shrink: 10, to: 0, dps: 26 }
+                ]
+            },
+            ai: { lootPhase: [45, 75], home: 14, gunRadius: 26 },
+            quadrant: [
+                '################################',
+                '#.......................""""""..',
+                '#.........#.............""""""..',
+                '#..S...=..#..##########.........',
+                '#......=..#..#,,,,,,,,,...L.....',
+                '#.........#..#,,,,,,,,,.........',
+                '#.........#..,,,,,L,=,#.........',
+                '#..==........,,,,,,,,,#..#####..',
+                '#............#,==,,,,,#..#......',
+                '#............#,,,,,,,,#..#..=...',
+                '#.#####......####,,####..#......',
+                '#...............................',
+                '#.......................==....L.',
+                '#...........""".............#...',
+                '#.###,,###..""".#####.......#...',
+                '#.#,,,,,,#..""".#...........#...',
+                '#.#,L,,,,#......#.L.........#...',
+                '#.#,,,,,,,......#...=."""...#...',
+                '#.#,,,,,,,......#.....""".......',
+                '#.,,,,,,,#............""".......',
+                '#.#,,,,=,#......................',
+                '#.########..........##..........',
+                '#............................==.',
+                '#...L...........................',
+                '#......#...#####.....L..........',
+                '#"""...#........................',
+                '#"""...#..................==....',
+                '#"""...#.....==...........=.....',
+                '#......#........."""............',
+                '#...........L...."""..=.........',
+                '#................"""..=.........',
+                '#...............................'
+            ]
+        },
+        large: {
+            name: '大地图',
+            zone: {
+                startRadius: 58,
+                phases: [
+                    { wait: 45, shrink: 24, to: 44, dps: 3 },
+                    { wait: 25, shrink: 18, to: 30, dps: 6 },
+                    { wait: 18, shrink: 15, to: 17, dps: 10 },
+                    { wait: 14, shrink: 13, to: 7, dps: 16 },
+                    { wait: 10, shrink: 10, to: 0, dps: 26 }
+                ]
+            },
+            ai: { lootPhase: [55, 90], home: 17, gunRadius: 32 },
+            quadrant: [
+                '########################################',
+                '#...............""""""..................',
+                '#..S....=.......""""""..........=.......',
+                '#.......=...........................L...',
+                '#..............#########................',
+                '#..==..........#,,,,,,,#.....#######....',
+                '#..............#,,,L,,,,.....#,,,,,#....',
+                '#..............,,,,,,,,#.....,,,=,,#....',
+                '#.....#........#,,=,,,,#.....#,,,,,#....',
+                '#.....#........####,####.....###,###....',
+                '#.....#.....L...........................',
+                '#.....#.................................',
+                '#...........""""".........==............',
+                '#.#####.....""""".....L...==......#.....',
+                '#...........""""".................#.....',
+                '#.................................#..L..',
+                '#......=.........#####,####.......#.....',
+                '#.###,,###.......#,,,,,,,,#.............',
+                '#.#,,,,,,#.......#,,,,=,,,#.............',
+                '#.#,,L,,,,.......,,,,,L,,,,.....=.......',
+                '#.#,,,,,,#.......#,,,,,,,,#.....=.......',
+                '#.#,,,,=,#.......#,,=,,,,,#.............',
+                '#.########.......####,#####.............',
+                '#...............................""""....',
+                '#.......................L.......""""....',
+                '#..........==...................""""....',
+                '#....L.....==............#..............',
+                '#........................#....=.........',
+                '#""""................#####....=.....L...',
+                '#""""...................................',
+                '#""""......#,,,,#.......................',
+                '#..........#,L,,#.......""".......==....',
+                '#..........#,,,,#.......""".............',
+                '#..........##,###.......""".............',
+                '#.......................................',
+                '#.........=.........L...........#.......',
+                '#.........=.....................#.......',
+                '#...............==..............#.......',
+                '#.......................................',
+                '#.......................................'
+            ]
+        }
+    },
+    // Online matches play these in turn, one a round.
+    mapOrder: ['small', 'medium', 'large'],
 
     camera: {
         fov: 38,            // vertical field of view
@@ -141,17 +261,7 @@ const gameConfig = {
     },
 
     zone: {
-        startRadius: 46.5,
-        tick: 0.5,           // damage is dealt in ticks this far apart
-        // Each phase: wait, then shrink to `to` over `shrink` seconds.
-        // `dps` hurts anyone outside from that phase's shrink on.
-        phases: [
-            { wait: 35, shrink: 20, to: 36, dps: 3 },
-            { wait: 20, shrink: 16, to: 24, dps: 6 },
-            { wait: 16, shrink: 14, to: 13, dps: 10 },
-            { wait: 12, shrink: 12, to: 5, dps: 16 },
-            { wait: 10, shrink: 10, to: 0, dps: 26 }
-        ]
+        tick: 0.5            // damage is dealt in ticks this far apart (each map has its own phases)
     },
 
     // spread, moveSpread, bloom, bloomMax: degrees; bloomRecover: degrees/s
@@ -253,9 +363,7 @@ const gameConfig = {
     botLook: { turn: 3.2, glance: 0.25, glanceRate: 0.6 },
     // The distance (metres) a bot likes to fight from, by gun; within its sight.
     botRange: { pistol: 7.5, smg: 6.5, rifle: 9, shotgun: 4.5, marksman: 10.5 },
-    botLootPhase: [45, 75],   // bots search their own corner this long before roaming
-    botHomeRadius: 14,        // ... staying this close to it
-    botGunRadius: 26,         // ... except that a bot with only its pistol goes this far (in its own quarter) for a gun
+    // How long and how far bots search their own corner first is set per map (maps.*.ai).
     botRoam: 12,              // after that, each move is to somewhere within this of where it stands
     botInvestigate: 22,       // it goes after a heard noise only this close
     botNames: ['游隼', '灰狼', '夜枭', '铁砧', '山猫', '渡鸦', '蝰蛇', '白鲸'],
@@ -292,6 +400,29 @@ const gameConfig = {
         spawnInterval: [0.9, 0.3],  // first wave, and the floor it falls to
         hpGrowth: 0.08,             // +8% zombie health per wave
         minSpawnDist: 15, supplyDrops: 3, huntPulse: 5, huntChance: 0.6, dropChance: 0.06, ammoDropChance: 0.12
+    },
+
+    // Online rooms (up to 4 players, the host's machine runs the match).
+    net: {
+        maxGuests: 3,
+        connectSeconds: 12,  // to reach the signalling server, or a room
+        timeoutSeconds: 10,  // nothing heard from a machine this long: it is gone
+        heartbeat: 1,        // send something at least this often
+        snapshotRate: 30,    // host snapshots a second
+        interpDelay: 0.1,    // a guest draws others this far behind the host's newest snapshot
+        inputQueue: 6,       // the host keeps at most this many of a guest's steps waiting
+        holdSteps: 15,       // a guest's input that stops coming is repeated this many steps, then it stands
+        snapDistance: 2.5,   // a guest's own soldier this far from where the host has it jumps there ...
+        correct: 0.3         // ... else this share of the difference is taken at each snapshot
+    },
+    // An online match: rounds on gameConfig.mapOrder, one map each; the first
+    // side to `wins` round wins takes it. With no such side after `rounds`
+    // rounds, the most wins, then kills, then damage decides.
+    match: {
+        rounds: 3, wins: 2,
+        countdown: 3,        // seconds before a round starts
+        afterRound: 3.5,     // a finished round plays on this long before the scores
+        between: 7           // the scores show this long before the next round
     },
 
     feel: {

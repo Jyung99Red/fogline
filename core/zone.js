@@ -1,13 +1,13 @@
 // The shrinking safe zone of a PvP match: a circle about the map centre
-// that waits, shrinks, waits again, down to nothing. Outside it soldiers
-// lose health in ticks, armour or not.
+// that waits, shrinks, waits again, down to nothing (each map has its own
+// phases). Outside it soldiers lose health in ticks, armour or not.
 const Zone = (() => {
     function create(w) {
-        const Z = gameConfig.zone, c = w.map.center;
+        const Z = w.mapCfg.zone, c = w.map.center;
         return { cx: c.x, cz: c.z, r: Z.startRadius, from: Z.startRadius, to: Z.phases[0].to, phase: 0, state: 'wait', t: Z.phases[0].wait, dur: Z.phases[0].wait, dps: 0, tickT: 0 };
     }
     function step(w, dt) {
-        const z = w.zone, P = gameConfig.zone.phases;
+        const z = w.zone, P = w.mapCfg.zone.phases;
         if (z.state !== 'final') {
             z.t -= dt;
             if (z.state === 'wait' && z.t <= 0) {

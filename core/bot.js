@@ -10,7 +10,7 @@ const Bot = (() => {
             path: [], pathGoal: null, pathT: 0, goal: null, goalT: 0, strafe: 1, strafeT: 0, aimErr: 0, aimErrT: 0,
             stuckT: 0, sx: u.x, sz: u.z, nudgeT: 0, nudge: { x: 0, z: 0 }, mode: 'roam',
             // The opening: search the home corner and ignore far-off noise until then.
-            home: { x: u.x, z: u.z }, lootUntil: w.rng.range(C().botLootPhase[0], C().botLootPhase[1])
+            home: { x: u.x, z: u.z }, lootUntil: w.rng.range(w.mapCfg.ai.lootPhase[0], w.mapCfg.ai.lootPhase[1])
         };
     }
 
@@ -46,7 +46,7 @@ const Bot = (() => {
             if (n.seq <= b.heardSeq) break;
             if (n.team === u.team || n.team === -1 || n.src === u.id || n.kind === 'shotQuiet' && Math.hypot(n.x - u.x, n.z - u.z) > n.range * 0.6) continue;
             const d = Math.hypot(n.x - u.x, n.z - u.z);
-            if (d > n.range || d > C().botInvestigate || (w.time < b.lootUntil && d > C().botHomeRadius)) continue;
+            if (d > n.range || d > C().botInvestigate || (w.time < b.lootUntil && d > w.mapCfg.ai.home)) continue;
             if (!b.heard || n.kind !== 'step' || d < Math.hypot(b.heard.x - u.x, b.heard.z - u.z)) {
                 b.heard = { x: n.x + rng.range(-1.5, 1.5), z: n.z + rng.range(-1.5, 1.5), t: w.time };
                 b.sneakRoll = rng.chance(D.sneaky);
@@ -80,9 +80,9 @@ const Bot = (() => {
                 const early = w.time < b.lootUntil, gunless = !u.weapons[0];
                 const c = w.map.center, sameQuarter = p => (p.x > c.x) === (b.home.x > c.x) && (p.z > c.z) === (b.home.z > c.z);
                 const near = p => gunless && p.kind === 'weapon'
-                    ? sameQuarter(p) && Math.hypot(p.x - b.home.x, p.z - b.home.z) < C().botGunRadius
-                    : Math.hypot(p.x - b.home.x, p.z - b.home.z) < C().botHomeRadius;
-                const p = nearestPickup(w, u, p => wants(u, p) && (!early || near(p)), gunless ? C().botGunRadius : 22);
+                    ? sameQuarter(p) && Math.hypot(p.x - b.home.x, p.z - b.home.z) < w.mapCfg.ai.gunRadius
+                    : Math.hypot(p.x - b.home.x, p.z - b.home.z) < w.mapCfg.ai.home;
+                const p = nearestPickup(w, u, p => wants(u, p) && (!early || near(p)), gunless ? w.mapCfg.ai.gunRadius : 22);
                 if (p) { goal = p; mode = 'loot'; }
             }
             if (mode === 'roam') {
@@ -207,7 +207,7 @@ const Bot = (() => {
         const z = w.zone, b = u.brain, rng = w.rng, early = w.time < b.lootUntil;
         // Later on it moves a short way at a time from where it stands, so the middle does not fill at once.
         let c = early ? b.home : z ? { x: u.x, z: u.z } : w.map.center;
-        const r = early ? C().botHomeRadius : z ? C().botRoam : w.map.n / 2;
+        const r = early ? w.mapCfg.ai.home : z ? C().botRoam : w.map.n / 2;
         if (z && !early && !safe(z, c.x, c.z, 4)) {
             const d = Math.hypot(c.x - z.cx, c.z - z.cz) || 1, k = Math.max(0, Zone.target(z) - 6) / d;
             c = { x: z.cx + (c.x - z.cx) * k, z: z.cz + (c.z - z.cz) * k };

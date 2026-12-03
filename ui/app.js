@@ -1,15 +1,20 @@
 // Start-up and the frame loop: runs the simulation on a fixed step, turns
 // its events into effects, sound and HUD, and draws in the chosen view
 // (top-down or first person). Also the pause, settings, result and
-// spectate screens.
+// spectate screens, the death recap (who hurt you, and how much), and the
+// rounds of an online match: the host steps the world and feeds it its
+// guests' inputs; a guest mirrors the host's world (core/netsync.js).
 const App = (() => {
     const C = () => gameConfig;
     const $ = id => document.getElementById(id);
     let world = null, loop = null, state = 'menu', paused = false, last = 0;
     let localId = 0, viewId = 0, hitstop = 0, slowmo = 0, spectating = false, resultTimer = 0, resultShown = false;
     let cmd = { ...Sim.IDLE }, frozen = false, viewMode = 'top', demoT = 0;
+    // An online round: { role: 'host' | 'guest', room, setup, sync (guest), outbox (guest inputs), inbox (guest events), shownCd, score }
+    let online = null;
     const pending = { reload: false, swap: false, interact: false };
     const MODE_NAME = { ffa: '4人乱斗', duo: '2v2 组队', zombie: '僵尸围城' };
+    const clockNow = () => performance.now() / 1000;
 
     function start() {
         WorldView.init($('game'));
@@ -17,8 +22,9 @@ const App = (() => {
         Fx.init(WorldView.scene);
         Settings.init();
         Hud.init();
-        Input.init({ onPause: togglePause, onView: toggleView, canLock: () => state === 'play' && !paused && !resultShown && viewMode === 'fps' && !Settings.isOpen });
+        Input.init({ onPause: togglePause, onView: toggleView, canLock: () => state === 'play' && !paused && !resultShown && !scoreShown() && viewMode === 'fps' && !Settings.isOpen });
         Menu.init({ onStart: startMatch });
+        Online.init();
         Settings.onChange((k, v) => {
             if (k === 'volume') Sfx.setVolume(v);
             if (k === 'fov') C().fps.fov = v;
@@ -28,12 +34,14 @@ const App = (() => {
         Settings.announce();
         $('btn-pause').addEventListener('click', togglePause);
         $('btn-resume').addEventListener('click', togglePause);
-        $('btn-quit').addEventListener('click', toMenu);
+        $('btn-quit').addEventListener('click', () => (online ? Online.leave() : toMenu()));
         $('btn-pause-settings').addEventListener('click', () => { Sfx.ui(); $('pause').hidden = true; Settings.open(() => { $('pause').hidden = !paused; }); });
         $('btn-again').addEventListener('click', () => startMatch(world.opts));
-        $('btn-menu').addEventListener('click', toMenu);
+        $('btn-menu').addEventListener('click', () => (online ? Online.leave() : toMenu()));
         $('btn-watch').addEventListener('click', () => { spectating = true; $('result').hidden = true; });
-        document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play' && !paused) togglePause(); });
+        $('btn-score-lobby').addEventListener('click', () => { Sfx.ui(); online?.room.toLobby(); });
+        $('btn-score-leave').addEventListener('click', () => Online.leave());
+        document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play' && !paused && !online) togglePause(); });
         fullscreenOnTouch();
         demo();
         requestAnimationFrame(frame);
@@ -73,34 +81,41 @@ const App = (() => {
         loop = simLoop.create(stepFn);
         hitstop = slowmo = 0; spectating = false; resultShown = false; resultTimer = 0;
         passed.clear(); // bullet ids start over in a new world
+        recap.clear();
         Sfx.cancelReload();
+    }
+    // Into play: the HUD instead of the menu, the chosen view.
+    function enterPlay() {
+        state = 'play'; paused = false;
+        Sfx.setMuted(false);
+        Menu.show(false); Hud.show(true);
+        $('pause').hidden = true; $('result').hidden = true; $('score').hidden = true;
+        Input.setView(viewMode);
+        aimFpsAtLocal();
+        if (viewMode === 'fps' && !Input.touch) Input.lock();
     }
 
     function startMatch(opts) {
         Sfx.unlock();
+        online = null;
         world = Sim.create({ ...opts, seed: undefined });
         localId = viewId = world.localId;
         prepareWorld();
-        state = 'play'; paused = false;
-        Sfx.setMuted(false);
-        Menu.show(false); Hud.show(true);
-        $('pause').hidden = true; $('result').hidden = true;
-        Input.setView(viewMode);
-        aimFpsAtLocal();
-        if (viewMode === 'fps' && !Input.touch) Input.lock();
-        if (world.mode === 'zombie') Hud.announce(MODE_NAME.zombie, '僵尸循声而来 · 枪声会引来更多', 3);
-        else Hud.announce(MODE_NAME[world.mode], world.mode === 'duo' ? '与队友配合 · 消灭对面两人' : '开局只有手枪 · 搜枪搜子弹 · 注意脚步声', 3);
+        enterPlay();
+        const map = C().maps[world.mapId].name;
+        if (world.mode === 'zombie') Hud.announce(MODE_NAME.zombie, `${map} · 僵尸循声而来 · 枪声会引来更多`, 3);
+        else Hud.announce(MODE_NAME[world.mode], `${map} · ` + (world.mode === 'duo' ? '与队友配合 · 消灭对面两人' : '开局只有手枪 · 搜枪搜子弹 · 注意脚步声'), 3);
     }
     function aimFpsAtLocal() { const me = world && unit(localId); if (me) WorldView.fps.set(me.aim, -0.05); }
     function toMenu() {
-        $('pause').hidden = true; $('result').hidden = true;
+        $('pause').hidden = true; $('result').hidden = true; $('score').hidden = true;
         Hud.show(false); Menu.show(true);
-        paused = false;
+        paused = false; online = null;
         Input.unlock();
         demo();
     }
     function togglePause() {
-        if (state !== 'play' || (resultShown && !spectating) || Settings.isOpen) return;
+        if (state !== 'play' || (resultShown && !spectating) || scoreShown() || Settings.isOpen) return;
         paused = !paused;
         $('pause').hidden = !paused;
         Input.release();
@@ -114,10 +129,97 @@ const App = (() => {
         if (viewMode === 'fps' && state === 'play' && !paused && !Input.touch) Input.lock();
     }
 
+    // ---- online rounds ----
+    // A new round of an online match (net/room.js): build the world from the
+    // shared opts and seed. The host's world is returned for the room to run.
+    function startOnline(setup, role, room) {
+        Sfx.unlock();
+        world = Sim.create(setup);
+        localId = viewId = world.localId;
+        prepareWorld();
+        online = { role, room, setup, sync: null, outbox: [], inbox: [], shownCd: -1, score: null };
+        if (role === 'guest') { online.sync = NetSync.guest(world, localId); loop = simLoop.create(guestStep); }
+        enterPlay();
+        $('pause').querySelector('#btn-quit').textContent = '离开房间';
+        $('btn-menu').textContent = '离开房间';
+        return world;
+    }
+    // A guest's snapshot: applied at once; its events are shown at the next frame.
+    function onlineSnapshot(msg) {
+        if (!online?.sync) return;
+        for (const e of online.sync.receive(msg, clockNow())) online.inbox.push(e);
+    }
+    // A round is over: the standings, and when the next round starts (or who took the match).
+    function onlineScore(s) {
+        if (!online) return;
+        online.score = { ...s, at: clockNow() };
+        $('result').hidden = true; resultTimer = 0;
+        $('pause').hidden = true; paused = false;
+        Input.unlock(); Input.release();
+        showScore();
+    }
+    // Back in the room (the match is over, or the host went back): the menu.
+    function onlineEnded() {
+        if (!online) return;
+        $('btn-menu').textContent = '返回菜单';
+        $('pause').querySelector('#btn-quit').textContent = '返回菜单';
+        toMenu();
+    }
+    const scoreShown = () => !$('score').hidden;
+    const sideColor = (mode, id) => '#' + (C().teamColors[mode === 'duo' ? id : id] || 0xffffff).toString(16).padStart(6, '0');
+    function showScore() {
+        const s = online.score, el = $('score'), me = unit(localId);
+        const mine = me ? me.team : -2, mapName = id => C().maps[id]?.name || '';
+        const champ = s.sides.find(x => x.id === s.champion), won = s.sides.find(x => x.id === s.winner);
+        el.querySelector('h2').textContent = s.done ? (s.champion === mine ? '你赢得了比赛！' : `${champ ? champ.label : ''} 赢得比赛`) : `第 ${s.round} 局结束`;
+        el.querySelector('.sub').textContent = s.done
+            ? `共 ${s.round} 局 · ${C().match.wins} 胜者夺冠` + (champ && champ.wins < C().match.wins ? '（无人 2 胜，按胜局、击杀、伤害排名）' : '')
+            : `${mapName(s.map)} · ${won ? (won.id === mine ? '你方胜出' : `${won.label} 胜出`) : '无人幸存'}`;
+        el.querySelector('.standings').innerHTML = `<div class="st-head"><span>${s.mode === 'duo' ? '队伍' : '玩家'}</span><span>胜局</span><span>击杀</span><span>伤害</span></div>` +
+            s.sides.map(x => `<div class="st-row${x.id === mine ? ' me' : ''}${s.done && x.id === s.champion ? ' champ' : ''}" style="--k:${sideColor(s.mode, x.id)}">` +
+                `<span><b>${esc(x.label)}</b>${s.mode === 'duo' ? `<small>${x.members.map(esc).join(' · ')}</small>` : ''}</span>` +
+                `<em class="wins">${'<i class="on"></i>'.repeat(x.wins)}${'<i></i>'.repeat(Math.max(0, C().match.wins - x.wins))}</em><em>${x.kills}</em><em>${x.damage}</em></div>`).join('');
+        el.querySelector('.recap').innerHTML = recapHtml();
+        const host = online.role === 'host';
+        $('btn-score-lobby').hidden = !(s.done && host);
+        el.querySelector('.wait').hidden = false;
+        el.hidden = false;
+        updateScore();
+    }
+    // The line under the standings: when the next round starts, or who brings everyone back.
+    function updateScore() {
+        const s = online?.score;
+        if (!s || !scoreShown()) return;
+        const left = Math.max(0, Math.ceil(s.wait - (clockNow() - s.at)));
+        const text = s.done
+            ? (online.role === 'host' ? '比赛结束 · 点「返回房间」再来一场' : '比赛结束 · 等房主返回房间')
+            : `下一局：${C().maps[s.next]?.name || ''} · ${left} 秒后开始`;
+        const w = $('score').querySelector('.wait');
+        if (w.textContent !== text) w.textContent = text;
+    }
+    // The countdown before an online round, and the round number in the HUD.
+    function onlineFrame() {
+        const r = online.room.round;
+        if (!r || r.n !== online.setup.round) return;
+        if (r.phase === 'count') {
+            const c = Math.ceil(r.cd);
+            if (c !== online.shownCd && c > 0) { online.shownCd = c; Hud.announce(String(c), `第 ${r.n + 1} 局 · ${C().maps[r.map].name} · ${MODE_NAME[online.setup.mode]}`, 1.2); Sfx.ui(); }
+        } else if (online.shownCd > 0) { online.shownCd = 0; Hud.announce('开始！', online.setup.mode === 'duo' ? '消灭对方队伍' : '活到最后', 1.2); }
+        updateScore();
+    }
+
     function stepFn(dt) {
         const inp = { ...cmd, reload: cmd.reload || pending.reload, swap: cmd.swap || pending.swap, interact: cmd.interact || pending.interact };
         pending.reload = pending.swap = pending.interact = false;
-        Sim.step(world, dt, { [localId]: inp });
+        const inputs = { [localId]: inp };
+        if (online?.role === 'host') for (const id of online.room.remoteUnits()) { const r = online.room.takeInput(id); if (r) inputs[id] = r; }
+        Sim.step(world, dt, inputs);
+    }
+    // A guest's step: its own soldier moves now; the input goes to the host.
+    function guestStep(dt) {
+        const inp = { ...cmd, reload: cmd.reload || pending.reload, swap: cmd.swap || pending.swap, interact: cmd.interact || pending.interact };
+        const packed = online.sync.step(dt, inp);
+        if (packed) { online.outbox.push(packed); pending.reload = pending.swap = pending.interact = false; }
     }
 
     // ---- who the screen shows ----
@@ -125,6 +227,7 @@ const App = (() => {
     function viewUnit() {
         const me = unit(localId);
         if (state === 'demo') return demoUnit();
+        if (!me) return unit(viewId) || world.units[0];
         if (me.alive || !spectating) return unit(viewId) || me;
         let v = unit(viewId);
         if (!v || !v.alive) {
@@ -150,7 +253,44 @@ const App = (() => {
         return s;
     }
     // First person only while you play and live; spectating and the menu stay top-down.
-    const fpsNow = () => viewMode === 'fps' && state === 'play' && unit(localId).alive;
+    const fpsNow = () => viewMode === 'fps' && state === 'play' && !!unit(localId)?.alive;
+    const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const teamHex = team => '#' + (C().teamColors[team] || 0xffffff).toString(16).padStart(6, '0');
+
+    // ---- the death recap: damage taken, by whom ----
+    // rows: key -> { label, color, weapons: Set, hits, hp, armor, killer }
+    const recap = {
+        rows: new Map(), killer: null, frameSrc: new Set(),
+        clear() { this.rows.clear(); this.killer = null; this.frameSrc.clear(); },
+        // A hit on the local soldier (a 'hit' event).
+        take(e) {
+            const src = unit(e.src);
+            let key, label, color, weapon;
+            if (e.how === 'zone') { key = 'zone'; label = '毒圈'; color = '#ff4d5a'; }
+            else if (src && src.kind === 'soldier') { key = 's' + src.id; label = src.name; color = teamHex(src.team); weapon = C().weapons[e.weapon]?.short; }
+            else if (src && src.kind === 'zombie') { key = 'z' + src.ztype; label = C().zombies[src.ztype]?.name || '僵尸'; color = '#8cff5a'; weapon = e.how === 'blast' ? '爆炸' : e.how === 'acid' ? '酸液' : e.how === 'charge' ? '冲撞' : '抓挠'; }
+            else if (e.how === 'blast') { key = 'blast'; label = '爆炸'; color = '#ff9a40'; }
+            else { key = 'other'; label = '未知'; color = '#8c959e'; }
+            let r = this.rows.get(key);
+            if (!r) this.rows.set(key, r = { label, color, weapons: new Set(), hits: 0, hp: 0, armor: 0, killer: false });
+            if (weapon) r.weapons.add(weapon);
+            // Pellets of one shot count as one hit.
+            if (!this.frameSrc.has(key)) { r.hits++; this.frameSrc.add(key); }
+            const hp = e.hp ?? (e.armor ? 0 : e.dmg);
+            r.hp += hp; r.armor += Math.max(0, e.dmg - hp);
+            if (e.killed) { for (const x of this.rows.values()) x.killer = false; r.killer = true; this.killer = key; }
+        }
+    };
+    function recapHtml() {
+        const rows = [...recap.rows.values()].sort((a, b) => b.hp + b.armor - (a.hp + a.armor));
+        if (!rows.length) return '';
+        const n = v => Math.round(v);
+        const total = rows.reduce((t, r) => ({ hp: t.hp + r.hp, armor: t.armor + r.armor, hits: t.hits + r.hits }), { hp: 0, armor: 0, hits: 0 });
+        return `<h3>受到的伤害</h3><div class="rc-head"><span>来源</span><span>命中</span><span>护甲</span><span>血量</span><span>合计</span></div>` +
+            rows.map(r => `<div class="rc-row${r.killer ? ' killer' : ''}" style="--k:${r.color}"><span><b>${esc(r.label)}</b>${r.weapons.size ? `<small>${[...r.weapons].map(esc).join(' · ')}</small>` : ''}${r.killer ? '<i>击杀你</i>' : ''}</span>` +
+                `<em>${r.hits}</em><em class="ar">${n(r.armor)}</em><em class="hpv">${n(r.hp)}</em><em class="tot">${n(r.hp + r.armor)}</em></div>`).join('') +
+            `<div class="rc-row sum"><span>合计</span><em>${total.hits}</em><em class="ar">${n(total.armor)}</em><em class="hpv">${n(total.hp)}</em><em class="tot">${n(total.hp + total.armor)}</em></div>`;
+    }
 
     // ---- events ----
     function handleEvents(seen, team) {
@@ -159,6 +299,7 @@ const App = (() => {
         const shake = x => WorldView.addTrauma(x * (Input.touch && !fps ? C().camera.touchShake : 1));
         const trailY = C().fps.eye - 0.14; // first-person tracers run just under the eye, toward the crosshair
         const visible = id => { const u = unit(id); return !!u && (u.team === team || seen.has(id)); };
+        recap.frameSrc.clear();
         for (const e of world.events) {
             switch (e.t) {
                 case 'shot': {
@@ -198,6 +339,7 @@ const App = (() => {
                         h.dmg += e.dmg; h.x = e.x; h.z = e.z; h.killed ||= e.killed; h.armor &&= e.armor;
                         myHits.set(e.id, h);
                     }
+                    if (e.id === localId && state === 'play') recap.take(e);
                     if (e.id === localId && state === 'play' && e.how !== 'zone') {
                         const src = unit(e.src);
                         if (src) Hud.damageFrom(src.x - me.x, src.z - me.z); else Hud.damageFrom(-e.dx, -e.dz);
@@ -213,15 +355,15 @@ const App = (() => {
                         Figures.die(e.id, e, gib);
                         if (gib) Fx.gib(e.x, e.z, e.dx, e.dz, cols, e.ztype === 'brute' ? 2 : e.ztype === 'bloater' ? 1.3 : 1);
                         else Fx.bodyPool(e.x + e.dx * 0.8, e.z + e.dz * 0.8, e.ztype === 'brute' ? 1.8 : 1.1);
-                        if (e.killer === localId) { hitstop = Math.max(hitstop, e.ztype === 'brute' || gib && e.overkill > 40 ? F.hitstopHeavy : F.hitstopKill); shake(e.ztype === 'brute' ? 0.5 : F.shakeKill); }
+                        if (e.killer === localId && !online) { hitstop = Math.max(hitstop, e.ztype === 'brute' || gib && e.overkill > 40 ? F.hitstopHeavy : F.hitstopKill); shake(e.ztype === 'brute' ? 0.5 : F.shakeKill); }
                     } else {
                         Figures.die(e.id, e, false);
                         Fx.bodyPool(e.x, e.z, 1.2);
                         const victim = unit(e.id), killer = unit(e.killer);
-                        const name = u => u ? `<b style="color:#${(C().teamColors[u.team] || 0xffffff).toString(16).padStart(6, '0')}">${u.name}</b>` : '';
+                        const name = u => u ? `<b style="color:${teamHex(u.team)}">${esc(u.name)}</b>` : '';
                         const how = e.how === 'zone' ? '毒圈' : e.how === 'blast' ? '爆炸' : C().weapons[e.weapon]?.short || '';
                         Hud.killfeed(killer && killer !== victim ? `${name(killer)} <i>${how}</i> ${name(victim)}` : `${name(victim)} <i>${how || '阵亡'}</i>`);
-                        if (e.killer === localId && state === 'play') { hitstop = F.hitstopHeavy; shake(0.3); Hud.announce('击杀', victim ? victim.name : '', 1.2); }
+                        if (e.killer === localId && state === 'play') { if (!online) hitstop = F.hitstopHeavy; shake(0.3); Hud.announce('击杀', victim ? victim.name : '', 1.2); }
                         if (e.id === localId && state === 'play') onLocalDeath();
                     }
                     break;
@@ -277,7 +419,7 @@ const App = (() => {
                     Fx.explosion(e.x, e.z, e.radius, world.mode === 'zombie');
                     Sfx.explosion(e.x, e.z);
                     shake(M.clamp(1 - Math.hypot(e.x - v.x, e.z - v.z) / 16, 0, 0.9));
-                    hitstop = Math.max(hitstop, 0.05);
+                    if (!online) hitstop = Math.max(hitstop, 0.05);
                     break;
                 }
                 case 'zspawn': Fx.emerge(e.x, e.z); break;
@@ -321,19 +463,23 @@ const App = (() => {
     }
 
     function onLocalDeath() {
-        slowmo = 1.2;
+        if (!online) slowmo = 1.2;
         Sfx.cancelReload();
         WorldView.addTrauma(Input.touch ? 0.3 : 0.6);
         Input.unlock();
         if (world.mode === 'zombie') return;
         const me = unit(localId);
         const left = world.units.some(u => u.kind === 'soldier' && u.alive && u.team === me.team);
-        Hud.announce('你被淘汰了', left ? '队友仍在战斗' : `第 ${me.place || '?'} 名`, 2.5);
+        Hud.announce('你被淘汰了', left ? '队友仍在战斗' : online ? '等待本局结束' : `第 ${me.place || '?'} 名`, 2.5);
         if (!world.over) resultTimer = 2.2;
     }
     function onOver(r) {
+        const me = unit(localId), win = !!me && r.winner === me.team;
         if (world.mode === 'zombie') { resultTimer = 2.4; return; }
-        if (r.win) { Hud.announce('胜利！', world.mode === 'duo' ? '你的队伍活到了最后' : '最后的幸存者', 3); slowmo = 1.0; }
+        if (win) { Hud.announce(online ? '本局胜利！' : '胜利！', world.mode === 'duo' ? '你的队伍活到了最后' : '最后的幸存者', 3); if (!online) slowmo = 1.0; }
+        else if (online) { const w = world.units.find(u => u.team === r.winner); Hud.announce('本局结束', w ? `${world.mode === 'duo' ? (r.winner === 0 ? '蓝队' : '红队') : w.name} 胜出` : '无人幸存', 3); }
+        // Online, the room shows the scores next.
+        if (online) { resultTimer = 0; return; }
         resultTimer = resultShown ? 2.5 : 2.8;
         resultShown = false;
     }
@@ -347,15 +493,18 @@ const App = (() => {
             title = '你倒下了'; sub = `撑到了第 ${r ? r.wave : world.waves.n} 波`;
             rows = [['波次', world.waves.n], ['击杀', world.waves.kills], ['得分', world.waves.score], ['存活', time]];
         } else {
-            const over = world.over, place = over ? (r.win ? 1 : me.place) : me.place;
-            title = over && r.win ? '胜利！' : `第 ${place || '?'} 名`;
-            sub = over ? (r.win ? '你活到了最后' : '本局结束') : '你被淘汰了，比赛仍在继续';
-            rows = [['名次', `${place || '?'} / ${world.mode === 'duo' ? 2 : 4}`], ['击杀', me.stats.kills], ['伤害', Math.round(me.stats.damage)], ['时长', time]];
+            const over = world.over, win = over && r.winner === me.team, place = win ? 1 : me.place;
+            const sides = new Set(world.units.filter(u => u.kind === 'soldier').map(u => u.team)).size;
+            title = win ? '胜利！' : `第 ${place || '?'} 名`;
+            sub = over ? (win ? '你活到了最后' : '本局结束') : online ? '你被淘汰了 · 可以继续观战，本局结束后进入下一局' : '你被淘汰了，比赛仍在继续';
+            rows = [['名次', `${place || '?'} / ${sides}`], ['击杀', me.stats.kills], ['伤害', Math.round(me.stats.damage)], ['时长', time]];
         }
         el.querySelector('h2').textContent = title;
         el.querySelector('.sub').textContent = sub;
         el.querySelector('.rows').innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+        el.querySelector('.recap').innerHTML = recapHtml();
         $('btn-watch').hidden = world.over || world.mode === 'zombie';
+        $('btn-again').hidden = !!online;
         el.hidden = false;
         Input.release();
     }
@@ -368,31 +517,43 @@ const App = (() => {
         if (!world) return;
         const me = unit(localId), rig = WorldView.fps;
         let simDt = 0;
-        if (!paused && !frozen) {
+        // Online the world never pauses: the pause screen only stops your own input.
+        if ((!paused || online) && !frozen) {
             if (state === 'play') {
                 // First-person look: mouse and touch each with their own sensitivity.
                 const L = Input.takeLook();
-                if (fpsNow()) {
+                if (fpsNow() && !paused) {
                     const F = C().fps, ms = F.mouseLook * Settings.get('mouseSens'), ts = F.touchLook * Settings.get('touchSens');
                     rig.look(L.mx * ms + L.tx * ts, -(L.my * ms + L.ty * ts));
                 }
-                cmd = me.alive && !resultShown ? Input.command(me, rig, dt, world) : { ...Sim.IDLE };
+                cmd = me && me.alive && !resultShown && !paused && !scoreShown() ? Input.command(me, rig, dt, world) : { ...Sim.IDLE, aim: me ? me.aim : null };
                 const ed = Input.takeEdges();
-                pending.reload ||= ed.reload; pending.swap ||= ed.swap; pending.interact ||= ed.interact;
+                if (!paused) { pending.reload ||= ed.reload; pending.swap ||= ed.swap; pending.interact ||= ed.interact; }
             }
             simDt = dt;
-            if (hitstop > 0) { hitstop -= dt; simDt = 0; }
-            else if (slowmo > 0) { slowmo -= dt; simDt *= 0.35; }
-            loop.advance(simDt);
+            if (!online) {
+                if (hitstop > 0) { hitstop -= dt; simDt = 0; }
+                else if (slowmo > 0) { slowmo -= dt; simDt *= 0.35; }
+                loop.advance(simDt);
+            } else if (online.role === 'host') {
+                if (online.room.running) loop.advance(dt); else simDt = 0;
+                online.room.hostFrame(world, dt);
+            } else {
+                loop.advance(dt);
+                online.room.sendInputs(online.outbox.splice(0));
+                online.sync.frame(clockNow());
+                for (const e of online.inbox.splice(0)) world.events.push(e);
+            }
             demoT += dt;
             if (state === 'demo' && world.over && world.time - (world.result?.time || 0) > 4) { demo(); return; }
         } else Input.takeLook();
+        if (online && state === 'play') onlineFrame();
         const v = viewUnit(), team = v.team, seen = seenIds(team), fps = fpsNow();
         if (WorldView.mode !== (fps ? 'fps' : 'top')) WorldView.setMode(fps ? 'fps' : 'top');
         Sfx.setListener(v.x, v.z, fps ? rig.yaw : null, world.map);
         handleEvents(seen, team);
         if (state === 'play' && v.alive) flybys(v);
-        if (resultTimer > 0 && !paused) { resultTimer -= dt; if (resultTimer <= 0 && state === 'play') showResult(); }
+        if (resultTimer > 0 && (!paused || online)) { resultTimer -= dt; if (resultTimer <= 0 && state === 'play' && !scoreShown()) showResult(); }
 
         // Who and what may be drawn.
         const visible = u => u.team === team || (u.kind === 'soldier' && !u.alive) || seen.has(u.id);
@@ -424,7 +585,7 @@ const App = (() => {
         }
         WorldView.setBushFade(v.inBush);
         // On a phone seen from above, a line shows where the gun points, out to the first wall or its range.
-        if (state === 'play' && !fps && Input.touch && me.alive && v === me) {
+        if (state === 'play' && !fps && Input.touch && me && me.alive && v === me) {
             const aim = cmd.aim ?? me.aim, s = me.weapons[me.cur].s;
             const len = Math.min(s.range * C().touch.aimLine, GameMap.raycast(world.map, fx, fz, Math.cos(aim), Math.sin(aim), s.range, GameMap.shotBlock));
             WorldView.setAimLine(fx, fz, aim, len, Input.aiming, !!Input.autoTarget);
@@ -433,14 +594,18 @@ const App = (() => {
         const eyes = world.units.filter(u => u.kind === 'soldier' && u.alive && u.team === team);
         const canSee = (x, z) => { spot.x = x; spot.z = z; return eyes.some(e => Perception.sees(world, e, spot)); };
         WorldView.render(world, dt, canSee, team);
-        if (state === 'play') Hud.update(dt, world, v, me, seen, { fps, yaw: rig.yaw, fov: C().fps.fov * M.DEG });
+        if (state === 'play' && me) Hud.update(dt, world, v, me, seen, { fps, yaw: rig.yaw, fov: C().fps.fov * M.DEG, round: online ? `${online.setup.round + 1}/${online.setup.rounds}` : null });
     }
 
     // For the browser console: App.debug.world, App.debug.autopilot() lets a bot play you.
     const debug = {
         get world() { return world; },
+        get online() { return online; },
         freeze(on = true) { frozen = on; },
         autopilot(on = true, difficulty = 'hard') { const me = unit(localId); me.isBot = on; me.brain = on ? Bot.brain(world, me, difficulty) : null; }
     };
-    return { start, debug };
+    return {
+        start, debug, startOnline, onlineSnapshot, onlineScore, onlineEnded,
+        get inOnline() { return !!online; }, get playing() { return state === 'play'; }
+    };
 })();

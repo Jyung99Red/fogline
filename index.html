@@ -10,7 +10,28 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>雾线 FOGLINE</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="style.css">
+    <link rel="modulepreload" href="vendor/three/three.module.min.js">
+    <script>
+        // The game's plain scripts, run in this order after three.js (each defines one global).
+        window.BOOT = {
+            scripts: [
+                'game_config.js', 'vendor/peerjs/peerjs.min.js',
+                'core/math.js', 'core/loop.js', 'core/map.js', 'core/weapons.js', 'core/perception.js',
+                'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/autofire.js', 'core/match.js', 'core/netsync.js',
+                'net/link.js', 'net/room.js',
+                'render/rig/weapon_anim.js', 'render/rig/topdown_rig.js', 'render/rig/fps_rig.js', 'render/rig/viewmodel.js',
+                'render/vis_shader.js', 'render/world_view.js', 'render/figures.js', 'render/fx.js',
+                'ui/sfx_synth.js', 'ui/sfx.js', 'ui/settings.js', 'ui/input.js', 'ui/hud.js', 'ui/menu.js', 'ui/online.js', 'ui/app.js'
+            ],
+            // The files' version, for the browser's cache. A published site (https, GitHub
+            // Pages) stamps every file with its deploy time: the same until the next deploy.
+            // A local server is read afresh on every load, as its files change while working.
+            v: location.protocol === 'https:' ? document.lastModified.replace(/\D/g, '') : Date.now()
+        };
+        // Everything starts downloading now, side by side.
+        document.write(`<link rel="stylesheet" href="style.css?v=${BOOT.v}">`);
+        for (const src of BOOT.scripts) document.write(`<link rel="preload" as="script" href="${src}?v=${BOOT.v}">`);
+    </script>
 </head>
 
 <body>
@@ -71,32 +92,58 @@
                     <div><b>FOGLINE</b><span>视野之外，皆是未知。听脚步，辨方向。</span></div>
                 </div>
             </header>
-            <!-- Drawers: each header shows the current choice; one open at a time. -->
-            <section class="drawer" data-dr="mode">
-                <button class="dr-head"><span class="dr-title">游戏模式</span><span class="dr-sum" id="sum-mode"></span><i class="dr-arrow"></i></button>
-                <div class="dr-body">
-                    <div class="modes">
-                        <button class="mode" data-mode="ffa"><b>4 人乱斗</b><span>四角出生 · 安全区向中心收缩 · 活到最后</span></button>
-                        <button class="mode" data-mode="duo"><b>2v2 组队</b><span>你和 AI 队友，对阵两名 AI</span></button>
-                        <button class="mode" data-mode="zombie"><b>僵尸围城</b><span>守在地图中心，撑过一波又一波</span></button>
-                    </div>
-                    <div class="row" id="diff-row"><label>AI 难度</label>
-                        <div class="seg" id="diff"><button data-v="easy">简单</button><button data-v="normal">普通</button><button data-v="hard">困难</button></div>
-                    </div>
+            <!-- Tabs down the left, each showing what is chosen now; the open tab's page on the right. -->
+            <div class="menu-main">
+                <nav class="tabs">
+                    <button class="tab" data-dr="mode"><span class="dr-title">游戏模式</span><span class="dr-sum" id="sum-mode"></span></button>
+                    <button class="tab" data-dr="smith"><span class="dr-title">改装台</span><span class="dr-sum" id="sum-smith"></span></button>
+                    <button class="tab" data-dr="online"><span class="dr-title">联机对战</span><span class="dr-sum" id="sum-online"></span></button>
+                </nav>
+                <div class="panes">
+                    <section class="pane" data-dr="mode">
+                        <div class="modes">
+                            <button class="mode" data-mode="ffa"><b>4 人乱斗</b><span>四角出生 · 安全区向中心收缩 · 活到最后</span></button>
+                            <button class="mode" data-mode="duo"><b>2v2 组队</b><span>你和 AI 队友，对阵两名 AI</span></button>
+                            <button class="mode" data-mode="zombie"><b>僵尸围城</b><span>守在地图中心，撑过一波又一波</span></button>
+                        </div>
+                        <div class="row" id="diff-row">
+                            <span class="grp" id="diff-grp"><label>AI 难度</label>
+                                <span class="seg" id="diff"><button data-v="easy">简单</button><button data-v="normal">普通</button><button data-v="hard">困难</button></span></span>
+                            <span class="grp"><label>地图</label>
+                                <span class="seg" id="map"><button data-v="small">小</button><button data-v="medium">中</button><button data-v="large">大</button></span></span>
+                        </div>
+                    </section>
+                    <section class="pane smith" data-dr="smith">
+                        <div id="smith-guns"></div>
+                        <div class="smith-mid">
+                            <p id="smith-note"></p>
+                            <div id="smith-slots"></div>
+                            <p id="smith-desc"></p>
+                        </div>
+                        <div id="smith-stats"></div>
+                    </section>
+                    <section class="pane online" data-dr="online">
+                        <!-- Not in a room: a name, then make one or join one by its code. -->
+                        <div id="ol-out" class="ol-out">
+                            <div class="row"><label for="ol-name">昵称</label><input id="ol-name" class="field" maxlength="12" autocomplete="off" spellcheck="false"></div>
+                            <div class="row"><button id="ol-host" class="ghost">创建房间</button><span class="or">或</span>
+                                <input id="ol-code" class="field code" inputmode="numeric" maxlength="4" placeholder="房间号" autocomplete="off"><button id="ol-join" class="ghost">加入</button></div>
+                        </div>
+                        <!-- In a room: its code and settings (the host's to change), and the four slots. -->
+                        <div id="ol-in" class="ol-in" hidden>
+                            <div class="ol-bar">
+                                <div class="ol-code"><small>房间号</small><b id="ol-room"></b></div>
+                                <span class="seg" id="ol-mode"><button data-v="ffa">4 人乱斗</button><button data-v="duo">2v2 组队</button></span>
+                                <span class="seg" id="ol-diff"><button data-v="easy">简单</button><button data-v="normal">普通</button><button data-v="hard">困难</button></span>
+                                <span id="ol-maps" class="ol-maps"></span>
+                                <button id="ol-leave" class="ghost">离开房间</button>
+                            </div>
+                            <div id="ol-slots" class="ol-slots"></div>
+                        </div>
+                        <p id="ol-msg" class="ol-msg"></p>
+                    </section>
                 </div>
-            </section>
-            <section class="drawer" data-dr="smith">
-                <button class="dr-head"><span class="dr-title">改装台</span><span class="dr-sum" id="sum-smith"></span><i class="dr-arrow"></i></button>
-                <div class="dr-body smith">
-                    <div id="smith-guns"></div>
-                    <div class="smith-mid">
-                        <p id="smith-note"></p>
-                        <div id="smith-slots"></div>
-                        <p id="smith-desc"></p>
-                    </div>
-                    <div id="smith-stats"></div>
-                </div>
-            </section>
+            </div>
             <footer class="bottombar">
                 <div class="actions">
                     <button id="btn-help" class="ghost">操作说明</button>
@@ -121,9 +168,22 @@
             <h2></h2>
             <p class="sub"></p>
             <div class="rows"></div>
+            <div class="recap"></div>
             <button id="btn-watch">继续观战</button>
             <button id="btn-again" class="primary">再来一局</button>
             <button id="btn-menu">返回菜单</button>
+        </div>
+    </div>
+
+    <!-- An online round is over: the standings, then the next round (or the match's winner). -->
+    <div id="score" class="overlay" hidden>
+        <div class="panel wide score">
+            <h2></h2>
+            <p class="sub"></p>
+            <div class="standings"></div>
+            <div class="recap"></div>
+            <p class="wait"></p>
+            <div class="row2"><button id="btn-score-leave">离开房间</button><button id="btn-score-lobby" class="primary">返回房间</button></div>
         </div>
     </div>
 
@@ -142,6 +202,7 @@
             <p><b>手机（横屏）</b>左摇杆移动，推得越多走得越快、脚步声传得越远，轻推是静步（无声）· 自动射击：看得见的敌人在枪线上就自动开火 · 俯视角右摇杆只转朝向（指向敌人附近会吸附过去）· 第一人称右半屏拖动转视角，也可按「开火」手动射击</p>
             <p><b>视野</b>你只能看到前方视野锥和身边一小圈。看不见的敌人奔跑、开枪会在地上显示波纹并发出方位声音。</p>
             <p><b>补给</b>急救包、护甲、弹匣走过即拾取；一个弹匣装满手上那把枪的一整匣。</p>
+            <p><b>联机</b>在「联机对战」里创建房间，把 4 位房间号告诉朋友，对方输入房间号加入。最多 4 人，没人的位置可以让 AI 补上，也可以空着；2v2 时 1、2 号位一队，3、4 号位一队。一场比赛最多 3 局，地图依次是小、中、大，先赢 2 局的一方获胜。各设备需要能上网（通过公共服务器互相找到对方，之后直接连接）。</p>
             <div class="row2"><span></span><button id="btn-help-close" class="primary">知道了</button></div>
         </div>
     </div>
@@ -151,28 +212,18 @@
 
     <script type="module">
         // three.js is the one ES module; it becomes the global THREE, then the
-        // game's plain scripts load in order (each defines one global).
-        const scripts = [
-            'game_config.js',
-            'core/math.js', 'core/loop.js', 'core/map.js', 'core/weapons.js', 'core/perception.js',
-            'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/autofire.js',
-            'render/rig/weapon_anim.js', 'render/rig/topdown_rig.js', 'render/rig/fps_rig.js', 'render/rig/viewmodel.js',
-            'render/vis_shader.js', 'render/world_view.js', 'render/figures.js', 'render/fx.js',
-            'ui/sfx_synth.js', 'ui/sfx.js', 'ui/settings.js', 'ui/input.js', 'ui/hud.js', 'ui/menu.js', 'ui/app.js'
-        ];
+        // plain scripts run in the order listed in the head (async = false keeps
+        // the order; they were already downloading side by side).
         const boot = document.getElementById('boot');
         const fail = msg => { boot.textContent = '加载失败：' + msg; boot.style.color = '#ff8080'; };
         window.addEventListener('error', e => fail(`${e.message} (${e.filename?.split('/').pop()}:${e.lineno})`));
         try {
             window.THREE = await import('./vendor/three/three.module.min.js');
-            const v = Date.now();
-            for (const src of scripts) {
-                await new Promise((resolve, reject) => {
-                    const s = document.createElement('script');
-                    s.src = `${src}?v=${v}`; s.onload = resolve; s.onerror = () => reject(new Error(src));
-                    document.body.appendChild(s);
-                });
-            }
+            await Promise.all(BOOT.scripts.map(src => new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = `${src}?v=${BOOT.v}`; s.async = false; s.onload = resolve; s.onerror = () => reject(new Error(src));
+                document.body.appendChild(s);
+            })));
             App.start();
             boot.remove();
         } catch (e) { console.error(e); fail(e.message); }

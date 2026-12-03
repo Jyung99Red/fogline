@@ -1,5 +1,7 @@
-// The title screen: two drawers, one open at a time, each header showing
-// the current choice: the mode (and bot difficulty), and the gunsmith. The gunsmith
+// The title screen: tabs down the left, each showing the current choice,
+// and the open tab's page on the right: the mode (bot difficulty and map),
+// the gunsmith, and online play (ui/online.js; while a room is open the big
+// button is the room's). The gunsmith
 // keeps one set of attachments per gun: the pistol's are used in every
 // mode (PvP starts with the pistol only); the starred primary is carried
 // into zombie mode. Choices are kept in localStorage when the browser allows.
@@ -8,7 +10,8 @@ const Menu = (() => {
     const $ = id => document.getElementById(id);
     const KEY = 'fogline.menu.v2', OLD = 'fogline.menu.v1';
     const GUNS = () => ['pistol', ...C().primaries];
-    let st = { mode: 'ffa', difficulty: 'normal', tab: 'pistol', open: 'mode', loadout: { primary: 'rifle', mods: {} } }, onStart = () => {};
+    const TABS = ['mode', 'smith', 'online'];
+    let st = { mode: 'ffa', difficulty: 'normal', map: 'medium', tab: 'pistol', open: 'mode', loadout: { primary: 'rifle', mods: {} } }, onStart = () => {};
     let focus = null; // the attachment slot last touched: its effect is described under the slots
 
     function load() {
@@ -26,14 +29,22 @@ const Menu = (() => {
         onStart = opts.onStart;
         load();
         if (!GUNS().includes(st.tab)) st.tab = 'pistol';
+        if (!C().maps[st.map]) st.map = 'medium';
+        if (!TABS.includes(st.open)) st.open = 'mode'; // (drawers could all be folded)
         document.querySelectorAll('#menu .mode').forEach(b => b.addEventListener('click', () => { st.mode = b.dataset.mode; save(); Sfx.unlock(); Sfx.ui(); render(); }));
         document.querySelectorAll('#diff button').forEach(b => b.addEventListener('click', () => { st.difficulty = b.dataset.v; save(); Sfx.unlock(); Sfx.ui(); render(); }));
-        $('btn-start').addEventListener('click', () => { Sfx.unlock(); save(); onStart({ mode: st.mode, difficulty: st.difficulty, loadout: JSON.parse(JSON.stringify(st.loadout)) }); });
+        document.querySelectorAll('#map button').forEach(b => b.addEventListener('click', () => { st.map = b.dataset.v; save(); Sfx.unlock(); Sfx.ui(); render(); }));
+        $('btn-start').addEventListener('click', () => {
+            Sfx.unlock(); save();
+            if (onlineButton()) { Online.primary(); return; }
+            onStart({ mode: st.mode, difficulty: st.difficulty, map: st.map, loadout: JSON.parse(JSON.stringify(st.loadout)) });
+        });
         $('btn-menu-settings').addEventListener('click', () => { Sfx.unlock(); Sfx.ui(); Settings.open(); });
         $('btn-help').addEventListener('click', () => { Sfx.unlock(); Sfx.ui(); $('help').hidden = false; });
         $('btn-help-close').addEventListener('click', () => { Sfx.ui(); $('help').hidden = true; });
-        document.querySelectorAll('#menu .drawer').forEach(d => d.querySelector('.dr-head').addEventListener('click', () => {
-            st.open = st.open === d.dataset.dr ? null : d.dataset.dr; save(); Sfx.unlock(); Sfx.ui(); render();
+        document.querySelectorAll('#menu .tab').forEach(t => t.addEventListener('click', () => {
+            if (st.open === t.dataset.dr) return;
+            st.open = t.dataset.dr; save(); Sfx.unlock(); Sfx.ui(); render();
         }));
         render();
     }
@@ -65,15 +76,16 @@ const Menu = (() => {
     function render() {
         document.querySelectorAll('#menu .mode').forEach(b => b.classList.toggle('on', b.dataset.mode === st.mode));
         document.querySelectorAll('#diff button').forEach(b => b.classList.toggle('on', b.dataset.v === st.difficulty));
-        $('diff-row').style.visibility = st.mode === 'zombie' ? 'hidden' : 'visible';
-        document.querySelectorAll('#menu .drawer').forEach(d => d.classList.toggle('open', d.dataset.dr === st.open));
+        document.querySelectorAll('#map button').forEach(b => b.classList.toggle('on', b.dataset.v === st.map));
+        $('diff-grp').style.visibility = st.mode === 'zombie' ? 'hidden' : ''; // ('' inherits: hidden with its tab)
+        document.querySelectorAll('#menu .tab, #menu .pane').forEach(d => d.classList.toggle('open', d.dataset.dr === st.open));
         const lo = st.loadout, tab = st.tab;
         const mods = lo.mods[tab] || (lo.mods[tab] = {});
         const modList = t => Weapons.SLOTS.filter(k => lo.mods[t]?.[k]).map(k => Weapons.modShort(k, lo.mods[t][k])).join(' · ') || '无配件';
-        // Drawer headers: what is chosen now.
+        // The tabs: what is chosen now.
         const pick = sel => document.querySelector(sel)?.textContent || '';
-        $('sum-mode').textContent = pick(`#menu .mode[data-mode="${st.mode}"] b`) + (st.mode === 'zombie' ? '' : ` · AI ${pick(`#diff button[data-v="${st.difficulty}"]`)}`);
-        $('sum-smith').innerHTML = `<em>★</em>${C().weapons[lo.primary].name} <i>${modList(lo.primary)}</i><span>${C().weapons.pistol.name} <i>${modList('pistol')}</i></span>`;
+        $('sum-mode').textContent = pick(`#menu .mode[data-mode="${st.mode}"] b`) + (st.mode === 'zombie' ? '' : ` · AI ${pick(`#diff button[data-v="${st.difficulty}"]`)}`) + ` · ${C().maps[st.map].name}`;
+        $('sum-smith').innerHTML = `<em>★</em>${C().weapons[lo.primary].short} <i>${modList(lo.primary)}</i><span>${C().weapons.pistol.short} <i>${modList('pistol')}</i></span>`;
         // The guns top to bottom: short name and class, and the attachments each one has.
         $('smith-guns').innerHTML = GUNS().map(t => {
             const g = C().weapons[t], kind = g.name.split(' ').slice(1).join(' ') || g.name;
@@ -93,7 +105,8 @@ const Menu = (() => {
             const opts = Object.entries(C().mods[slot]);
             return `<div class="slot${slot === focus ? ' focus' : ''}"><label>${C().modSlots[slot]}</label><div class="opts">` +
                 `<button data-s="${slot}" data-m="" class="none ${!mods[slot] ? 'on' : ''}">无</button>` +
-                opts.map(([id, m]) => `<button data-s="${slot}" data-m="${id}" class="${mods[slot] === id ? 'on' : ''}" title="+1：${Weapons.describe(slot, id, 1)}">${m.name}</button>`).join('') +
+                // (the full name, and the short one for narrow phones)
+                opts.map(([id, m]) => `<button data-s="${slot}" data-m="${id}" class="${mods[slot] === id ? 'on' : ''}" title="+1：${Weapons.describe(slot, id, 1)}"><span class="mn">${m.name}</span><span class="ms">${m.short}</span></button>`).join('') +
                 `</div></div>`;
         }).join('');
         $('smith-slots').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
@@ -115,8 +128,22 @@ const Menu = (() => {
             const delta = cls ? `<b style="left:${pct(lo)};width:calc(${pct(hi)} - ${pct(lo)})"></b>` : '';
             return `<div class="stat ${cls}"><span>${name}</span><div class="sb"><i style="width:${pct(lo)}"></i>${delta}</div><em>${label}</em></div>`;
         }).join('');
+        updateStart();
     }
 
+    // The big button: the online room's (Online.primaryInfo) while a room is
+    // open or the online tab is, else the match chosen in the other tabs.
+    const onlineButton = () => Online.inRoom || st.open === 'online';
+    function updateStart() {
+        const b = $('btn-start');
+        const info = onlineButton() ? Online.primaryInfo() : { label: '开始游戏', disabled: false };
+        if (b.textContent !== info.label) b.textContent = info.label;
+        b.disabled = info.disabled;
+    }
+    function open(name) { st.open = name; save(); render(); }
+    // The pistol's attachments: a player brings them into an online room.
+    const pistolMods = () => ({ ...(st.loadout.mods.pistol || {}) });
+
     function show(on) { $('menu').hidden = !on; if (on) render(); }
-    return { init, show };
+    return { init, show, updateStart, open, pistolMods };
 })();

@@ -36,8 +36,9 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
    Top-right and bottom-left corners are cut off at 45°; a 1px outline runs
    round it, the diagonals drawn by two small gradients. Set --c (cut size),
    --edge (outline) and --fill (inside, a colour or a gradient). */
-.tac, .mode, .primary, .ghost, .panel, .drawer, #smith-guns button, .slot button, .seg button, .panel > button, .row2 button, .rows div,
-#hud-top .cell, .vitals, #weapon, #minimap-wrap, .hud-btn, #killfeed div, #btn-pick, #toast, #prompt, #buffs span, #wpn-mods i, .xh-preview, .sw {
+.tac, .mode, .primary, .ghost, .panel, .tab, .panes, #smith-guns button, .slot button, .seg button, .panel > button, .row2 button, .rows div,
+#hud-top .cell, .vitals, #weapon, #minimap-wrap, .hud-btn, #killfeed div, #btn-pick, #toast, #prompt, #buffs span, #wpn-mods i, .xh-preview, .sw,
+.field, .ol-code, .ol-slot, .ol-slot button, .st-row, .rc-row {
     --c: 8px; --edge: var(--line); --fill: var(--panel);
     border: 1px solid var(--edge);
     border-radius: 0;
@@ -47,7 +48,7 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
         var(--fill) padding-box;
     clip-path: polygon(0 0, calc(100% - var(--c)) 0, 100% var(--c), 100% 100%, var(--c) 100%, 0 calc(100% - var(--c)));
 }
-.mode:hover, .ghost:hover, #smith-guns button:hover, .slot button:hover, .seg button:hover, .panel > button:not(.primary):hover, .row2 button:not(.primary):hover { --edge: var(--line-hi); }
+.mode:hover, .ghost:hover, .ol-slot button:hover, #smith-guns button:hover, .slot button:hover, .seg button:hover, .panel > button:not(.primary):hover, .row2 button:not(.primary):hover { --edge: var(--line-hi); }
 /* (also as .panel > button.primary and .row2 button.primary, which the box rule above would otherwise outrank) */
 .primary, .panel > button.primary, .row2 button.primary { --c: 12px; --edge: #ffc27a; --fill: linear-gradient(180deg, #ffb24f, #f2871c); color: var(--ink); font-weight: 800; letter-spacing: 6px; }
 .primary:hover, .panel > button.primary:hover, .row2 button.primary:hover { --edge: #ffd29a; --fill: linear-gradient(180deg, #ffc06a, #f7932a); }
@@ -76,24 +77,28 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .logo b { font-family: var(--num); font-size: 15px; letter-spacing: 8px; color: var(--accent); }
 .logo span { font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Drawers: a header row (title, what is chosen now, an arrow) over a body that folds away. */
-.drawer { --c: 12px; }
-.drawer.open, .drawer:has(.dr-head:hover) { --edge: var(--line-hi); }
-.drawer.open { --edge: rgba(255, 154, 42, 0.5); }
-.dr-head { width: 100%; display: flex; align-items: center; gap: 14px; padding: 12px 18px; border: 0; background: none; text-align: left; }
-.dr-title { flex: none; display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 800; letter-spacing: 3px; }
-.dr-title::before { content: ''; width: 3px; height: 15px; background: var(--accent); }
-.dr-sum { flex: 1; min-width: 0; padding-left: 14px; border-left: 1px solid var(--line); color: var(--text); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Tabs down the left (they stay where they are), the open tab's page on the
+   right. The pages share one grid cell, so the box is as tall as the tallest
+   and nothing below it moves when the tab changes. */
+.menu-main { display: grid; grid-template-columns: 228px minmax(0, 1fr); gap: 10px; min-height: 0; }
+.tabs { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.tab { --c: 10px; display: grid; gap: 5px; padding: 11px 14px 12px 16px; text-align: left; min-width: 0; }
+.tab:hover { --edge: var(--line-hi); }
+.tab.open { --edge: rgba(255, 154, 42, 0.55); --fill: linear-gradient(90deg, rgba(255, 154, 42, 0.18), var(--panel) 85%); box-shadow: inset 3px 0 0 var(--accent); cursor: default; }
+.dr-title { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 800; letter-spacing: 3px; white-space: nowrap; }
+.dr-title::before { content: ''; flex: none; width: 3px; height: 15px; background: var(--line-hi); }
+.tab.open .dr-title::before { background: var(--accent); }
+.dr-sum { color: var(--dim); font-size: 12.5px; line-height: 1.4; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.tab.open .dr-sum { color: var(--text); }
 .dr-sum em { font-style: normal; color: var(--accent); margin-right: 3px; }
-.dr-sum i { font-style: normal; color: var(--accent2); font-size: 12px; margin-left: 4px; }
-.dr-sum span { margin-left: 18px; color: var(--dim); }
-.dr-arrow { flex: none; width: 9px; height: 9px; margin: 0 4px 4px 0; border-right: 2px solid var(--dim); border-bottom: 2px solid var(--dim); transform: rotate(45deg); transition: transform .15s; }
-.drawer.open .dr-arrow { transform: rotate(-135deg); margin: 4px 4px 0 0; border-color: var(--accent); }
-.dr-body { display: none; border-top: 1px solid var(--line); padding: 12px 18px 16px; }
-.drawer.open .dr-body { display: grid; animation: drop .18s ease-out; }
-@keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
+.dr-sum i { font-style: normal; color: var(--accent2); font-size: 11.5px; margin-left: 4px; }
+.dr-sum span { display: block; color: var(--dim); }
+.panes { --c: 12px; --edge: rgba(255, 154, 42, 0.32); display: grid; padding: 14px 18px 16px; min-width: 0; min-height: 0; }
+.pane { grid-area: 1 / 1; display: grid; align-content: start; min-width: 0; visibility: hidden; }
+.pane.open { visibility: visible; animation: fade-in .16s ease-out; }
+@keyframes fade-in { from { opacity: 0; transform: translateX(6px); } }
 
-.drawer[data-dr=mode] .dr-body { gap: 12px; }
+.pane[data-dr=mode] { gap: 12px; }
 .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; counter-reset: mode; }
 .mode { position: relative; text-align: left; padding: 11px 16px 12px; display: grid; gap: 2px; align-content: start; }
 .mode::after { counter-increment: mode; content: '0' counter(mode); position: absolute; right: 14px; top: 9px; font: 700 12px var(--num); color: var(--dim); letter-spacing: 1px; }
@@ -106,9 +111,46 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .seg { display: inline-flex; gap: 3px; }
 .seg button { --c: 5px; padding: 6px 14px; font-size: 13px; }
 .seg button.on { --edge: var(--accent); --fill: var(--accent); color: var(--ink); font-weight: 800; }
+.seg button:disabled { cursor: default; opacity: 0.55; }
+.seg button.on:disabled { opacity: 0.8; }
+.grp { display: inline-flex; align-items: center; gap: 12px; }
+#diff-row { gap: 28px; flex-wrap: wrap; }
+#btn-start:disabled { cursor: default; filter: grayscale(0.85) brightness(0.7); }
+
+/* Online: a name and a room code, then the room: its bar and four slots. */
+.field { --c: 6px; --fill: rgba(0, 0, 0, 0.35); padding: 7px 10px; width: 180px; color: var(--text); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
+.field:focus { --edge: var(--accent); }
+.field.code { width: 92px; font: 700 16px var(--num); letter-spacing: 4px; text-align: center; }
+.ol-out { display: grid; gap: 10px; }
+.ol-out .row label { width: 36px; }
+.or { color: var(--dim); font-size: 12.5px; }
+.ghost:disabled { opacity: 0.5; cursor: default; }
+.ol-in { display: grid; gap: 10px; }
+.ol-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ol-code { --c: 6px; --edge: rgba(255, 154, 42, 0.5); --fill: var(--accent-soft); display: flex; align-items: baseline; gap: 8px; padding: 3px 12px; }
+.ol-code small { color: var(--dim); font-size: 11.5px; }
+.ol-code b { font: 800 22px/1.1 var(--num); letter-spacing: 5px; color: var(--accent); user-select: text; -webkit-user-select: text; }
+.ol-maps { color: var(--dim); font-size: 12.5px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ol-slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ol-slots.duo { column-gap: 8px; }
+.ol-slots.duo .ol-slot:nth-child(2) { margin-right: 10px; }
+.ol-slot { --c: 9px; --edge: var(--line); padding: 7px 10px 8px 13px; display: grid; gap: 3px; align-content: start; min-width: 0; min-height: 86px; box-shadow: inset 3px 0 0 var(--k); }
+.ol-slot.k-human { --fill: linear-gradient(90deg, color-mix(in srgb, var(--k) 20%, transparent), var(--panel) 80%); }
+.ol-slot.k-empty { --fill: rgba(0, 0, 0, 0.25); opacity: 0.75; }
+.ol-slot.me { --edge: var(--accent); }
+.sl-top { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--k); letter-spacing: 1px; }
+.sl-top em { font-style: normal; font-size: 10.5px; padding: 0 5px; border: 1px solid var(--line-hi); color: var(--text); letter-spacing: 0; }
+.sl-top em.you { border-color: var(--accent); color: var(--accent); }
+.sl-name { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-name small { color: var(--dim); font-size: 11.5px; font-weight: 400; }
+.k-empty .sl-name { color: var(--dim); font-weight: 400; }
+.sl-acts { display: flex; gap: 5px; flex-wrap: wrap; }
+.ol-slot button { --c: 4px; padding: 3px 8px; font-size: 12px; }
+.ol-msg { margin: 0; min-height: 1.2em; font-size: 12.5px; color: var(--accent); }
+.ol-msg:empty { display: none; }
 
 /* Gunsmith: the guns top to bottom, the attachment slots, the numbers on the right. */
-.smith { grid-template-columns: 200px minmax(0, 1fr) 310px; gap: 16px; align-items: start; }
+.smith { grid-template-columns: 180px minmax(0, 1fr) 280px; gap: 14px; align-items: start; }
 #smith-guns { display: grid; gap: 5px; }
 #smith-guns button { --c: 6px; display: grid; gap: 1px; padding: 6px 10px 7px 12px; text-align: left; min-width: 0; }
 .gn { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; line-height: 1.2; }
@@ -128,6 +170,7 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .slot button { --c: 5px; padding: 7px 6px; font-size: 13px; white-space: nowrap; }
 .slot button.on { --edge: var(--accent); --fill: var(--accent-soft); color: #fff; }
 .slot button.on.none { --edge: var(--line-hi); --fill: rgba(255, 255, 255, 0.06); }
+.slot button .ms { display: none; }
 #smith-desc { margin: 0; min-height: 2.8em; font-size: 12px; line-height: 1.4; color: var(--dim); border-left: 2px solid var(--line-hi); padding: 1px 0 1px 9px; }
 #smith-desc b { color: var(--text); font-weight: 700; margin-right: 6px; }
 #smith-desc i { font-style: normal; color: var(--accent2); }
@@ -160,6 +203,39 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .rows div { --c: 6px; --fill: rgba(255, 255, 255, 0.035); padding: 7px 10px; display: grid; text-align: left; }
 .rows span { color: var(--dim); font-size: 11.5px; letter-spacing: 1px; }
 .rows b { font: 700 24px/1.15 var(--num); font-variant-numeric: tabular-nums; }
+#result .panel, #score .panel { max-height: 94vh; overflow-y: auto; }
+.panel { scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent; }
+
+/* The death recap (damage taken, by whom) and an online round's standings: table rows. */
+#result .panel:has(.recap:not(:empty)) { width: min(560px, 94vw); }
+.recap { display: grid; gap: 4px; text-align: left; }
+.recap:empty { display: none; }
+.recap h3 { margin: 4px 0 0; font-size: 13px; color: var(--accent); letter-spacing: 2px; }
+.rc-head, .rc-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px 52px 52px 56px; gap: 6px; align-items: center; }
+.rc-head, .st-head { padding: 0 10px 0 13px; color: var(--dim); font-size: 11px; letter-spacing: 1px; }
+.rc-head span:not(:first-child), .st-head span:not(:first-child) { text-align: right; }
+.rc-row { --c: 6px; --fill: rgba(255, 255, 255, 0.035); padding: 4px 10px 4px 13px; box-shadow: inset 3px 0 0 var(--k); font-size: 13px; }
+.rc-row span { display: flex; align-items: baseline; gap: 7px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.rc-row span small { color: var(--accent2); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+.rc-row span i { font-style: normal; font-size: 10.5px; padding: 0 5px; background: var(--danger); color: #fff; }
+.rc-row em, .st-row em { font: 600 14px var(--num); font-style: normal; font-variant-numeric: tabular-nums; text-align: right; }
+.rc-row em.ar { color: var(--armor); } .rc-row em.hpv { color: var(--hp); } .rc-row em.tot { color: var(--accent); font-weight: 800; }
+.rc-row.killer { --edge: rgba(255, 77, 90, 0.6); --fill: rgba(255, 77, 90, 0.1); }
+.rc-row.sum { --k: transparent; --fill: transparent; --edge: transparent; color: var(--dim); }
+.score .standings { display: grid; gap: 4px; }
+.st-head, .st-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 50px 60px; gap: 8px; align-items: center; }
+.st-row { --c: 7px; --fill: rgba(255, 255, 255, 0.04); padding: 6px 10px 6px 13px; box-shadow: inset 3px 0 0 var(--k); }
+.st-row span { display: grid; min-width: 0; }
+.st-row span b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-row span small { color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-row.me { --edge: rgba(255, 154, 42, 0.55); }
+.st-row.champ { --fill: linear-gradient(90deg, rgba(255, 210, 74, 0.2), rgba(255, 255, 255, 0.04) 70%); --edge: var(--gold); }
+.st-row em.wins { display: flex; justify-content: flex-end; gap: 4px; }
+.st-row em.wins i { width: 12px; height: 12px; border: 1px solid var(--line-hi); transform: rotate(45deg); }
+.st-row em.wins i.on { background: var(--gold); border-color: var(--gold); }
+.score .wait { margin: 4px 0 0; text-align: center; color: var(--accent); font-size: 13px; }
+.score .row2 { margin-top: 4px; }
+.score .row2:has(#btn-score-lobby[hidden]) { grid-template-columns: 1fr; }
 
 /* ---------- settings and help ---------- */
 #settings, #help { z-index: 40; }
@@ -349,7 +425,7 @@ body.touch #ammo-max { font-size: 14px; }
 
 /* ---------- short screens (phones held sideways) ---------- */
 @media (max-height: 520px) {
-    /* The buttons stay pinned to the bottom; the open drawer takes what is left. */
+    /* The buttons stay pinned to the bottom; the tabs and their page take what is left. */
     .menu-inner { padding: max(8px, var(--safe-t)) max(14px, var(--safe-r)) max(8px, var(--safe-b)) max(14px, var(--safe-l)); gap: 6px; justify-content: flex-start; }
     .topbar { padding-bottom: 5px; margin-bottom: 0; }
     .topbar::after { width: 64px; }
@@ -357,15 +433,15 @@ body.touch #ammo-max { font-size: 14px; }
     .logo h1 { font-size: 20px; letter-spacing: 3px; }
     .logo b { font-size: 11px; letter-spacing: 4px; }
     .logo span { display: none; }
-    .drawer { --c: 9px; }
-    .dr-head { padding: 5px 12px; gap: 10px; }
-    .dr-title { font-size: 13.5px; letter-spacing: 2px; gap: 8px; }
+    .menu-main { flex: 1; grid-template-columns: 132px minmax(0, 1fr); gap: 6px; }
+    .tabs { gap: 5px; }
+    .tab { --c: 8px; gap: 2px; padding: 6px 8px 7px 11px; }
+    .dr-title { font-size: 13.5px; letter-spacing: 2px; gap: 7px; }
     .dr-title::before { height: 12px; }
-    .dr-sum { font-size: 12.5px; padding-left: 10px; }
-    .dr-sum i { font-size: 11px; }
-    .dr-sum span { margin-left: 12px; }
-    .dr-body { padding: 7px 10px 8px; }
-    .drawer[data-dr=mode] .dr-body { gap: 7px; }
+    .dr-sum { font-size: 11px; line-height: 1.3; -webkit-line-clamp: 4; }
+    .dr-sum i { font-size: 10px; margin-left: 2px; }
+    .panes { --c: 9px; padding: 7px 10px 8px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent; }
+    .pane[data-dr=mode] { gap: 7px; }
     .modes { gap: 6px; }
     .mode { padding: 6px 12px 7px; gap: 0; }
     .mode::after { top: 6px; font-size: 11px; }
@@ -416,14 +492,44 @@ body.touch #ammo-max { font-size: 14px; }
     #announce { top: 22%; }
     #announce .big { font-size: 28px; letter-spacing: 6px; }
     #announce .small { font-size: 13px; }
+    .ol-slot { min-height: 0; padding: 4px 8px 5px 11px; gap: 1px; }
+    .sl-name { font-size: 14px; }
+    .ol-bar { gap: 8px; }
+    .ol-code b { font-size: 18px; }
+    .field { padding: 4px 8px; }
+    .rc-row, .st-row { padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
+    .rc-row em, .st-row em { font-size: 13px; }
+    /* A phone on its side: the standings and the damage taken side by side. */
+    #score .panel:has(.recap:not(:empty)) { width: min(820px, 96vw); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16px; align-items: start; }
+    #score .panel > :not(.standings):not(.recap) { grid-column: 1 / -1; }
+    .rc-head, .rc-row { grid-template-columns: minmax(0, 1fr) 32px 38px 38px 44px; gap: 4px; }
 }
 /* Narrow phones: just the title; very short ones: tighter rows. */
 @media (max-height: 520px) and (max-width: 800px) {
     .logo div { display: none; }
     .smith { grid-template-columns: 122px minmax(0, 1fr) 214px; }
 }
+/* Smaller phones: a narrower tab column, the attachments by their short names
+   and the guns without their class; the smallest: the tabs show only their titles. */
+@media (max-height: 520px) and (max-width: 740px) {
+    .menu-main { grid-template-columns: 100px minmax(0, 1fr); }
+    .tab { padding-left: 9px; padding-right: 6px; }
+    .dr-sum { font-size: 10.5px; }
+    .smith { grid-template-columns: 92px minmax(0, 1fr) 176px; gap: 8px; }
+    .gn small { display: none; }
+    .slot button .mn { display: none; }
+    .slot button .ms { display: inline; }
+    .stat { grid-template-columns: 26px 1fr 70px; }
+}
+@media (max-height: 520px) and (max-width: 600px) {
+    .menu-main { grid-template-columns: 82px minmax(0, 1fr); }
+    .dr-title { font-size: 13px; letter-spacing: 0; gap: 5px; }
+    .dr-sum { display: none; }
+    .smith { grid-template-columns: 80px minmax(0, 1fr) 156px; }
+    #smith-stats { padding-left: 8px; }
+}
 @media (max-height: 359px) {
-    .dr-head { padding: 4px 12px; }
+    .tab { padding: 4px 8px 5px 11px; }
     .smith-mid, #smith-slots { gap: 3px; }
     .slot button { padding: 2px 4px; }
     #smith-guns { gap: 2px; }
@@ -435,6 +541,11 @@ body.touch #ammo-max { font-size: 14px; }
 /* Shortest phones (320 px tall): no title bar, so the gunsmith still fits. */
 @media (max-height: 335px) {
     .topbar { display: none; }
+}
+/* Smaller windows: narrower tabs and gunsmith columns. */
+@media (max-width: 1100px) and (min-height: 521px) {
+    .menu-main { grid-template-columns: 190px minmax(0, 1fr); }
+    .smith { grid-template-columns: 150px minmax(0, 1fr) 250px; }
 }
 /* Narrow windows: the gunsmith in two columns, its numbers below; modes stacked. */
 @media (max-width: 720px) and (min-height: 521px) {

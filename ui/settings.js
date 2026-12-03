@@ -44,13 +44,13 @@ const Settings = (() => {
             '<h3>视角</h3>' +
             seg('view', '视角', [['top', '俯视角'], ['fps', '第一人称']]) +
             slider('fov', '第一人称视野', 60, 100, 1, v => `${Math.round(v)}°`) +
-            '<h3>灵敏度 <small>第一人称转视角</small></h3>' +
+            '<h3>灵敏度 <small>第一人称转视角 · 手机俯视角的转向速度</small></h3>' +
             slider('mouseSens', '鼠标', 0.1, 3, 0.05) +
             slider('touchSens', '触屏', 0.1, 3, 0.05) +
             '<h3>准星</h3>' +
             `<div class="set-row xh-preview-row"><span>预览</span><div class="xh-preview"><div class="xh" id="xh-preview" style="--gap:7px">${crosshairHtml()}</div></div></div>` +
             seg('crosshair', '样式', STYLES) +
-            `<div class="set-row"><span>颜色</span><div class="swatches">${COLORS.map(c => `<button data-k="crossColor" data-v="${c}" class="sw ${s.crossColor === c ? 'on' : ''}" style="--c:${c}"></button>`).join('')}</div></div>` +
+            `<div class="set-row"><span>颜色</span><div class="swatches">${COLORS.map(c => `<button data-k="crossColor" data-v="${c}" class="sw ${s.crossColor === c ? 'on' : ''}" style="--k:${c}"></button>`).join('')}</div></div>` +
             slider('crossSize', '大小', 0.6, 1.8, 0.05, v => `${Math.round(v * 100)}%`) +
             '<h3>声音</h3>' +
             slider('volume', '音量', 0, 1, 0.05, v => `${Math.round(v * 100)}%`);

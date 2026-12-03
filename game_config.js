@@ -55,6 +55,11 @@ const gameConfig = {
         fov: 38,            // vertical field of view
         tilt: 20,           // camera lean back from straight down
         halfWidth: 15.5,    // metres always visible left and right of the player
+        // ... and, in play, the sight range of whoever you watch plus this
+        // margin stays in view in every direction (the camera backs off as far
+        // as the screen's shape needs): what you see, and whoever sees you with
+        // the same sight, is on the screen (a marksman rifle or a 4x scope sees further).
+        sightMargin: 0.5,
         lookAhead: 4.2,     // camera leads the aim by this much
         follow: 9,          // follow sharpness (higher = stiffer)
         maxTrauma: 1, traumaDecay: 1.6, shakeMove: 0.55, shakeRoll: 0.02,
@@ -77,7 +82,7 @@ const gameConfig = {
     // `aimTurn` radians/s (times the touch sensitivity), so a flip from left
     // to right sweeps through up or down. Walking with the left stick only
     // drifts the aim toward the walk at `moveTurn`. Firing is automatic (autoFire).
-    touch: { stick: 62, deadzone: 0.18, aimTurn: 6.5, moveTurn: 1.2, aimLine: 0.9 },
+    touch: { stick: 62, deadzone: 0.18, aimTurn: 11, moveTurn: 2.2, aimLine: 0.9 },
 
     // Phones fire by themselves, in both views: while an enemy your team sees
     // is on the aim line (the line passes within its body plus `margin`
@@ -85,15 +90,18 @@ const gameConfig = {
     // Seen from above the aim also leans onto such an enemy within
     // `assistCone` degrees of where the right stick points, or, with the stick
     // let go, of the aim, turning at up to `track` radians/s (0 cone: off).
-    autoFire: { margin: 0.3, assistCone: 10, track: 3.0 },
+    autoFire: { margin: 0.3, assistCone: 10, track: 5.5 },
 
     unit: {
         radius: 0.42,
         hp: 100,
         maxArmor: 100,       // three equal layers (one armour pick-up each)
         runSpeed: 5.0,
-        sneakSpeed: 2.3,     // at or below this the steps make no sound
-        sneakStick: 0.55,    // a touch stick pushed less than this sneaks
+        // The stick sets the speed in a straight line, a run at `fullStick`.
+        // Footsteps are silent at `sneakSpeed` and below; faster, they carry
+        // further and louder in a straight line, out to hearing.stepRange at a run.
+        sneakSpeed: 2.3,     // the sneak key's speed
+        fullStick: 0.9,      // a stick pushed this far runs
         accel: 38,
         stride: 1.9,         // metres between two audible steps
         swapTime: 0.35,
@@ -104,7 +112,7 @@ const gameConfig = {
 
     vision: {
         fov: 100,            // the view cone
-        range: 15,
+        range: 11,
         nearRadius: 2.4,     // a small circle all round
         rays: 240,
         edgeSoft: 7,         // cone edge blend, degrees
@@ -115,7 +123,7 @@ const gameConfig = {
     },
 
     hearing: {
-        stepRange: 15,       // running footsteps carry this far
+        stepRange: 15,       // footsteps at a full run carry this far (less when slower)
         shotRange: 34,       // an unsuppressed shot carries this far
         zombieStepRange: 10,
         groanRange: 16,
@@ -236,6 +244,8 @@ const gameConfig = {
     // How bots look around when not fighting: turn speed (radians/s), how far
     // they glance either side of the way they walk (radians), how fast they glance.
     botLook: { turn: 3.2, glance: 0.25, glanceRate: 0.6 },
+    // The distance (metres) a bot likes to fight from, by gun; within its sight.
+    botRange: { pistol: 7.5, smg: 6.5, rifle: 9, shotgun: 4.5, marksman: 10.5 },
     botLootPhase: [45, 75],   // bots search their own corner this long before roaming
     botHomeRadius: 14,        // ... staying this close to it
     botGunRadius: 26,         // ... except that a bot with only its pistol goes this far (in its own quarter) for a gun

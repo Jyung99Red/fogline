@@ -14,9 +14,9 @@ const Hud = (() => {
 
     function init() {
         els = {
-            hud: $('hud'), mode: $('mode-line'), zone: $('zone-line'), feed: $('killfeed'), annBig: document.querySelector('#announce .big'), annSmall: document.querySelector('#announce .small'),
-            announce: $('announce'), hp: document.querySelector('.bar.hp i'), hpGhost: document.querySelector('.bar.hp b'), hpText: document.querySelector('.bar.hp span'),
-            armor: document.querySelector('.bar.armor i'), armorWrap: document.querySelector('.bar.armor'), buffs: $('buffs'), noise: $('noise-ind'),
+            hud: $('hud'), top: $('hud-top'), status: $('status'), feed: $('killfeed'), annBig: document.querySelector('#announce .big'), annSmall: document.querySelector('#announce .small'),
+            announce: $('announce'), hp: document.querySelector('.bar.hp i'), hpGhost: document.querySelector('.bar.hp b'), hpText: $('hp-num'),
+            armor: document.querySelector('.bar.armor i'), armorWrap: document.querySelector('.bar.armor'), buffs: $('buffs'), noise: $('noise-ind'), noiseBar: document.querySelector('#noise-ind .meter i'), noiseText: document.querySelector('#noise-ind em'),
             wName: $('wpn-name'), wMods: $('wpn-mods'), ammoCur: $('ammo-cur'), ammoMax: $('ammo-max'), ammoMags: $('ammo-mags'), alt: $('wpn-alt'),
             prompt: $('prompt'), pick: $('btn-pick'), cross: $('crosshair'), xh: $('xh'), reloadRing: document.querySelector('#xh-reload circle.p'), hm: document.querySelector('#crosshair .hm'),
             vignette: $('vignette'), hurt: $('hurtflash'), toast: $('toast'), lockHint: $('lock-hint')
@@ -34,6 +34,7 @@ const Hud = (() => {
     function text(el, key, value) { if (cache[key] !== value) { cache[key] = value; el.textContent = value; } }
     function style(el, key, prop, value) { const k = key + prop; if (cache[k] !== value) { cache[k] = value; el.style[prop] = value; } }
     function show(on) { els.hud.hidden = !on; }
+    const clock = t => { const s = Math.max(0, Math.ceil(t)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
     function reset(w) {
         for (const k in cache) delete cache[k];
@@ -107,11 +108,14 @@ const Hud = (() => {
         style(els.armor, 'ar', 'width', `${(u.armor / C().unit.maxArmor) * 100}%`);
         style(els.armorWrap, 'arw', 'opacity', u.armor > 0 ? '1' : '0.35');
         const layers = Math.ceil(u.armor / C().items.armor.armor - 1e-6);
-        const buffs = (layers > 0 ? `<span style="--c:#7ab8ff">护甲 +${layers}</span>` : '') + (u.heal > 0 ? '<span style="--c:#5ee07a">治疗中</span>' : '');
+        const buffs = (layers > 0 ? `<span style="--k:#7ab8ff">护甲 +${layers}</span>` : '') + (u.heal > 0 ? '<span style="--k:#6fe08a">治疗中</span>' : '');
         if (cache.buffs !== buffs) { cache.buffs = buffs; els.buffs.innerHTML = buffs; }
-        const loud = u.alive && u.speedNow > C().unit.sneakSpeed * 1.12;
-        text(els.noise, 'noise', !u.alive ? '' : loud ? '● 奔跑 · 脚步可被听见' : u.speedNow > 0.3 ? '○ 静步 · 无声' : '');
-        els.noise.className = loud ? 'loud' : 'quiet';
+        els.status.classList.toggle('low', u.alive && u.hp / u.maxHp < 0.35);
+        // Footsteps: the meter fills with how far they carry now (silent at sneaking speed or slower).
+        const loud = u.alive ? Sim.stepLoudness(u.speedNow) : 0;
+        style(els.noiseBar, 'nb', 'width', `${Math.round(loud * 100)}%`);
+        text(els.noiseText, 'noise', !u.alive ? '' : loud > 0 ? `${Math.round(C().hearing.stepRange * loud)} m 可闻` : u.speedNow > 0.3 ? '静步 · 无声' : '静止');
+        els.noise.className = loud > 0 ? 'loud' : 'quiet';
 
         // Weapon: magazine / reserve.
         const wpn = u.weapons[u.cur], s = wpn.s, res = Weapons.reserve(u, wpn);
@@ -135,18 +139,26 @@ const Hud = (() => {
         els.pick.hidden = !p;
         if (p) text(els.pick, 'pk', `拾取 ${p.kind === 'weapon' ? p.weapon.s.short : Sim.pickupLabel(p)}`);
 
-        // Top-left status.
+        // Top centre: cells of [label, value, class].
+        let cells = [];
         if (w.zone) {
             const z = w.zone, alive = new Set(w.units.filter(x => x.kind === 'soldier' && x.alive).map(x => x.team)).size;
-            text(els.mode, 'ml', `${w.mode === 'duo' ? '存活队伍' : '存活'} ${alive}  ·  击杀 ${u.stats.kills}`);
-            text(els.zone, 'zl', z.state === 'wait' ? `安全区 ${Math.ceil(z.t)} 秒后收缩` : z.state === 'shrink' ? '安全区收缩中' : '安全区已闭合');
-            els.zone.classList.toggle('warn', z.state === 'shrink' || (z.state === 'wait' && z.t < 6));
+            cells = [
+                [w.mode === 'duo' ? '存活队伍' : '存活', alive],
+                z.state === 'wait' ? ['安全区收缩倒计时', clock(z.t), 'main' + (z.t < 6 ? ' warn' : '')]
+                    : z.state === 'shrink' ? ['安全区收缩中', clock(z.t), 'main warn'] : ['安全区', '已闭合', 'main warn'],
+                ['击杀', u.stats.kills]
+            ];
         } else if (w.waves) {
             const W = w.waves;
-            text(els.mode, 'ml', W.n ? `第 ${W.n} 波  ·  剩余 ${W.left}` : '准备');
-            text(els.zone, 'zl', W.state === 'break' ? `下一波 ${Math.ceil(W.t)} 秒` : `击杀 ${W.kills}  ·  得分 ${W.score}`);
-            els.zone.classList.toggle('warn', W.state === 'break' && W.t < 4);
+            cells = [
+                ['波次', W.n || '—'],
+                W.state === 'break' ? ['下一波', clock(W.t), 'main' + (W.t < 4 ? ' warn' : '')] : ['剩余僵尸', W.left, 'main'],
+                ['击杀', W.kills], ['得分', W.score]
+            ];
         }
+        const top = cells.map(([k, v, c]) => `<div class="cell ${c || ''}"><small>${k}</small><b>${v}</b></div>`).join('');
+        if (cache.top !== top) { cache.top = top; els.top.innerHTML = top; }
 
         // Vignettes.
         const low = u.alive && u.hp / u.maxHp < 0.35, outside = w.zone && u.alive && !Zone.inside(w.zone, u.x, u.z);

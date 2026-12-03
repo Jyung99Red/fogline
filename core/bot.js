@@ -3,8 +3,6 @@
 // footsteps and shots, and acts through the same input a human sends.
 const Bot = (() => {
     const C = () => gameConfig;
-    // Preferred fighting distance by weapon.
-    const PREF = { pistol: 9, smg: 7, rifle: 11, shotgun: 4.5, marksman: 16 };
 
     function brain(w, u, difficulty) {
         return {
@@ -101,7 +99,7 @@ const Bot = (() => {
         // How to move.
         let mvx = 0, mvz = 0;
         if (mode === 'fight') {
-            const ex = (target.x - u.x) / td, ez = (target.z - u.z) / td, pref = PREF[s.type] || 10;
+            const ex = (target.x - u.x) / td, ez = (target.z - u.z) / td, pref = C().botRange[s.type] || 8;
             let radial = td > pref * 1.25 ? 1 : td < pref * 0.7 ? -0.8 : 0;
             if (lowHp) radial = -1;
             b.strafeT -= dt;
@@ -124,8 +122,10 @@ const Bot = (() => {
             b.stuckT = 0; b.sx = u.x; b.sz = u.z;
         }
         if (b.nudgeT > 0) { b.nudgeT -= dt; mvx = b.nudge.x; mvz = b.nudge.z; }
-        inp.mx = mvx; inp.mz = mvz;
-        inp.sneak = (mode === 'hunt' || mode === 'investigate') && b.sneakRoll && goal && M.dist(u, goal) < 16;
+        // Bots move at a run, or sneak: a half-hearted move (a slow strafe) is a sneak.
+        const ml = Math.hypot(mvx, mvz);
+        inp.mx = ml > 0.1 ? mvx / ml : 0; inp.mz = ml > 0.1 ? mvz / ml : 0;
+        inp.sneak = ((mode === 'hunt' || mode === 'investigate') && b.sneakRoll && goal && M.dist(u, goal) < 16) || (ml > 0.1 && ml < 0.55);
 
         // Where to look: the target (led and a little off), else a lead to follow, else the way ahead.
         let desired;

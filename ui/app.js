@@ -231,11 +231,13 @@ const App = (() => {
                     if (e.kind === 'bullet') Sfx.impact(e.x, e.z, e.tile === GameMap.COVER);
                     break;
                 case 'noise': {
-                    if (e.src === localId) { if (e.kind === 'step') Sfx.step(e.x, e.z, 'soldier', true, surface(e.x, e.z)); break; }
+                    // A footstep is as loud as its range says (they carry further the faster you go).
+                    const loud = e.kind === 'step' ? e.range / C().hearing.stepRange : 1;
+                    if (e.src === localId) { if (e.kind === 'step') Sfx.step(e.x, e.z, 'soldier', true, surface(e.x, e.z), loud); break; }
                     const d = Math.hypot(e.x - v.x, e.z - v.z);
                     if (d > e.range) break;
                     const src = unit(e.src);
-                    if (e.kind === 'step') Sfx.step(e.x, e.z, 'soldier', false, surface(e.x, e.z));
+                    if (e.kind === 'step') Sfx.step(e.x, e.z, 'soldier', false, surface(e.x, e.z), loud);
                     else if (e.kind === 'zstep') Sfx.step(e.x, e.z, src && src.ztype === 'brute' ? 'brute' : 'zombie');
                     else if (e.kind === 'groan') Sfx.groan(e.x, e.z, src ? src.ztype : 'walker');
                     if (e.team === team || e.kind === 'blast' || (src && visible(src.id))) break;
@@ -413,7 +415,9 @@ const App = (() => {
             WorldView.updateTop(fx, fz, v.aim, dt, 0, C().camera.demo);
         } else {
             const aimDist = v.id === localId ? Input.aimDist : 0.7;
-            WorldView.updateTop(fx, fz, v.id === localId && cmd.aim !== null ? cmd.aim : v.aim, dt, aimDist);
+            // Everything that can see you, and everything you can see, is on the screen.
+            const radius = Perception.vision(v).range + C().camera.sightMargin;
+            WorldView.updateTop(fx, fz, v.id === localId && cmd.aim !== null ? cmd.aim : v.aim, dt, aimDist, { radius });
         }
         WorldView.setBushFade(v.inBush);
         // On a phone seen from above, a line shows where the gun points, out to the first wall or its range.

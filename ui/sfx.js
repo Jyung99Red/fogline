@@ -211,12 +211,14 @@ const Sfx = (() => {
     }
 
     // ---- bodies ----
-    // A footstep. kind: 'soldier', 'zombie' or 'brute'; surface: 'ground', 'indoor' or 'bush'; local: your own (quiet).
-    function step(x, z, kind, local, surface = 'ground') {
+    // A footstep. kind: 'soldier', 'zombie' or 'brute'; surface: 'ground', 'indoor' or 'bush';
+    // local: your own (quiet); loud: 0..1, a soldier's steps grow louder and carry further the faster he goes.
+    function step(x, z, kind, local, surface = 'ground', loud = 1) {
         if (!ready() || !allow(0.5)) return;
-        const name = kind === 'brute' ? 'step.heavy' : kind === 'zombie' ? 'step.shuffle' : 'step.' + surface;
-        const d = local ? out(undefined, undefined, 0.16, 0, 0.05) : out(x, z, kind === 'brute' ? 0.8 : kind === 'zombie' ? 0.45 : 0.6, kind === 'brute' ? 24 : 18, 0.12);
-        play(name, d, 0, vary(0.06));
+        const name = kind === 'brute' ? 'step.heavy' : kind === 'zombie' ? 'step.shuffle' : 'step.' + surface, lv = 0.35 + 0.65 * loud;
+        const d = local ? out(undefined, undefined, 0.16 * lv, 0, 0.05)
+            : out(x, z, (kind === 'brute' ? 0.8 : kind === 'zombie' ? 0.45 : 0.6) * lv, kind === 'brute' ? 24 : 3 + 15 * loud, 0.12);
+        play(name, d, 0, vary(0.06) * (0.94 + 0.06 * loud));
     }
     function flesh(x, z, big, kill) {
         if (!ready() || !allow()) return;

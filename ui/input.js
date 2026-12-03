@@ -90,7 +90,8 @@ const Input = (() => {
             el.style.left = `${s.ox}px`; el.style.top = `${s.oy}px`;
             knob.style.transform = `translate(${s.vx * STICK_R}px, ${s.vy * STICK_R}px)`;
             const m = Math.hypot(s.vx, s.vy);
-            el.classList.toggle('sneak', name === 'move' && m > 0.08 && m < gameConfig.unit.sneakStick);
+            // The thumb is in the silent range (no footsteps).
+            el.classList.toggle('sneak', name === 'move' && m > 0.08 && Sim.stepLoudness(Sim.moveSpeed(m, false)) <= 0);
         };
         const s0 = e => ({ id: e.pointerId, ox: e.clientX, oy: e.clientY, vx: 0, vy: 0 });
         zone.addEventListener('pointerdown', e => {

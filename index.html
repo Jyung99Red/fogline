@@ -19,23 +19,25 @@
     <div id="hud" hidden>
         <div id="vignette"></div>
         <div id="hurtflash"></div>
-        <div id="hud-tl"><div id="mode-line"></div><div id="zone-line"></div></div>
+        <div id="hud-top"></div>
         <div id="minimap-wrap"><canvas id="minimap" width="168" height="168"></canvas></div>
         <div id="killfeed"></div>
         <div id="announce"><div class="big"></div><div class="small"></div></div>
         <div id="toast"></div>
         <div id="status">
             <div id="buffs"></div>
-            <div class="bar armor"><i></i></div>
-            <div class="bar hp"><b></b><i></i><span></span></div>
-            <div id="noise-ind"></div>
+            <div class="vitals">
+                <div class="hpnum"><b id="hp-num"></b><small>HP</small></div>
+                <div class="bars"><div class="bar armor"><i></i></div><div class="bar hp"><b></b><i></i></div></div>
+                <div id="noise-ind"><span>脚步</span><span class="meter"><i></i></span><em></em></div>
+            </div>
         </div>
         <div id="weapon">
-            <div id="wpn-mods"></div>
-            <div id="wpn-name"></div>
-            <div id="ammo"><span id="ammo-cur"></span><span id="ammo-max"></span></div>
-            <div id="ammo-mags"></div>
-            <div id="wpn-alt"></div>
+            <div class="w-head"><span id="wpn-name"></span><span id="wpn-mods"></span></div>
+            <div class="w-body">
+                <div id="ammo"><span id="ammo-cur"></span><span id="ammo-max"></span></div>
+                <div class="w-side"><div id="ammo-mags"></div><div id="wpn-alt"></div></div>
+            </div>
         </div>
         <div id="prompt"></div>
         <div id="crosshair">
@@ -63,11 +65,18 @@
 
     <div id="menu">
         <div class="menu-inner">
-            <div class="col">
-                <header>
-                    <h1>雾线 <small>FOGLINE</small></h1>
-                    <p class="tag">视野之外，皆是未知。听脚步，辨方向。</p>
-                </header>
+            <header class="topbar">
+                <div class="logo">
+                    <h1>雾线</h1>
+                    <div><b>FOGLINE</b><span>视野之外，皆是未知。听脚步，辨方向。</span></div>
+                </div>
+                <div class="top-actions">
+                    <button id="btn-help" class="ghost">操作说明</button>
+                    <button id="btn-menu-settings" class="ghost">设置 <small>视角 · 灵敏度 · 准星</small></button>
+                </div>
+            </header>
+            <section class="play">
+                <h2 class="sec">模式</h2>
                 <div class="modes">
                     <button class="mode" data-mode="ffa"><b>4 人乱斗</b><span>四角出生 · 安全区向中心收缩 · 活到最后</span></button>
                     <button class="mode" data-mode="duo"><b>2v2 组队</b><span>你和 AI 队友，对阵两名 AI</span></button>
@@ -77,21 +86,14 @@
                     <div class="seg" id="diff"><button data-v="easy">简单</button><button data-v="normal">普通</button><button data-v="hard">困难</button></div>
                 </div>
                 <button id="btn-start" class="primary">开始游戏</button>
-                <button id="btn-menu-settings" class="secondary">设置 <small>视角 · 灵敏度 · 准星</small></button>
-                <details class="help">
-                    <summary>操作说明</summary>
-                    <p><b>电脑</b>：WASD 移动 · 鼠标瞄准 · 左键射击 · Shift 静步（无脚步声）· R 换弹 · Q/1/2/滚轮 切枪 · E 或右键 拾取武器/配件 · V 切换俯视角/第一人称 · Esc 暂停</p>
-                    <p><b>手机（横屏）</b>：左摇杆移动，轻推为静步 · 自动射击：看得见的敌人在枪线上就自动开火 · 俯视角右摇杆只转朝向（指向敌人附近会吸附过去）· 第一人称右半屏拖动转视角，也可按「开火」手动射击</p>
-                    <p>你只能看到前方视野锥和身边一小圈。看不见的敌人奔跑、开枪会在地上显示波纹并发出方位声音。急救包、护甲、弹匣走过即拾取；一个弹匣装满手上那把枪的一整匣。</p>
-                </details>
-            </div>
-            <div class="col smith">
-                <h2>改装台 <small>每把枪一套配件</small></h2>
+            </section>
+            <section class="smith">
+                <h2 class="sec">改装台 <small id="smith-note" class="hot"></small></h2>
                 <div id="smith-guns"></div>
-                <p id="smith-note"></p>
                 <div id="smith-slots"></div>
+                <p id="smith-desc"></p>
                 <div id="smith-stats"></div>
-            </div>
+            </section>
         </div>
     </div>
 
@@ -120,6 +122,17 @@
             <h2>设置</h2>
             <div id="settings-body"></div>
             <div class="row2"><button id="btn-settings-reset">恢复默认</button><button id="btn-settings-done" class="primary">完成</button></div>
+        </div>
+    </div>
+
+    <div id="help" class="overlay" hidden>
+        <div class="panel wide help-body">
+            <h2>操作说明</h2>
+            <p><b>电脑</b>WASD 移动 · 鼠标瞄准 · 左键射击 · Shift 静步（无脚步声）· R 换弹 · Q/1/2/滚轮 切枪 · E 或右键 拾取武器/配件 · V 切换俯视角/第一人称 · Esc 暂停</p>
+            <p><b>手机（横屏）</b>左摇杆移动，推得越多走得越快、脚步声传得越远，轻推是静步（无声）· 自动射击：看得见的敌人在枪线上就自动开火 · 俯视角右摇杆只转朝向（指向敌人附近会吸附过去）· 第一人称右半屏拖动转视角，也可按「开火」手动射击</p>
+            <p><b>视野</b>你只能看到前方视野锥和身边一小圈。看不见的敌人奔跑、开枪会在地上显示波纹并发出方位声音。</p>
+            <p><b>补给</b>急救包、护甲、弹匣走过即拾取；一个弹匣装满手上那把枪的一整匣。</p>
+            <div class="row2"><span></span><button id="btn-help-close" class="primary">知道了</button></div>
         </div>
     </div>
 

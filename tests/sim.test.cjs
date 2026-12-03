@@ -94,6 +94,28 @@ test('running is heard, sneaking is not', () => {
     assert.strictEqual(r.sneak, 0);
 });
 
+test('footsteps carry further the harder the stick is pushed; slow walking is silent', () => {
+    const r = run(`(() => {
+        const ranges = push => {
+            const w = Sim.create({ mode: 'ffa', seed: 2 }), me = Sim.local(w);
+            for (const u of w.units) if (u !== me) u.alive = false;
+            me.x = 18.5; me.z = 11.5; // open ground
+            const out = [];
+            for (let i = 0; i < 240; i++) { Sim.step(w, 1 / 60, { [me.id]: { mx: push, mz: 0, aim: 0 } }); for (const e of w.events) if (e.t === 'noise' && e.kind === 'step') out.push(e.range); w.events.length = 0; }
+            return { steps: out.length, range: out.length ? Math.round(Math.max(...out) * 10) / 10 : 0, speed: Math.round(me.speedNow * 100) / 100 };
+        };
+        return [0.3, 0.5, 0.7, 1].map(ranges);
+    })()`);
+    const [creep, walk, jog, run_] = r;
+    assert.strictEqual(creep.steps, 0, 'a light push walks silently');
+    assert.ok(walk.range > 0 && walk.range < jog.range && jog.range < run_.range, JSON.stringify(r));
+    assert.strictEqual(run_.range, 15);
+    // Speed follows the push in a straight line, and the range follows the speed.
+    assert.ok(walk.speed < jog.speed && jog.speed < run_.speed);
+    const k = (jog.range - walk.range) / (jog.speed - walk.speed), k2 = (run_.range - jog.range) / (run_.speed - jog.speed);
+    assert.ok(Math.abs(k - k2) < 0.15 * k, `linear: ${k} vs ${k2}`);
+});
+
 test('PvP starts with the pistol only; reloads draw on the reserve; the pistol never runs dry', () => {
     const r = run(`(() => {
         const w = Sim.create({ mode: 'ffa', seed: 9, loadout: { primary: 'rifle', mods: {} } }), me = Sim.local(w);

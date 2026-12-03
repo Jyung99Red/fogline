@@ -233,10 +233,9 @@ const Sim = (() => {
             if (u.hp >= u.maxHp) u.heal = 0;
         }
 
-        // Movement: a small push of the stick, or the sneak key, walks silently.
-        const mx = inp.mx || 0, mz = inp.mz || 0, ml = Math.min(1, Math.hypot(mx, mz)), moving = ml > 0.08;
-        const sneak = moving && (inp.sneak || ml < U.sneakStick);
-        const speed = moving ? (sneak ? U.sneakSpeed : U.runSpeed) : 0;
+        // Movement: how far the stick is pushed sets the speed; the sneak key holds it to sneak speed.
+        const mx = inp.mx || 0, mz = inp.mz || 0, ml = Math.min(1, Math.hypot(mx, mz)), moving = ml > STICK_DEAD;
+        const speed = moving ? moveSpeed(ml, inp.sneak) : 0, sneak = moving && speed <= U.sneakSpeed * 1.05;
         const len = Math.hypot(mx, mz) || 1;
         const tvx = moving ? (mx / len) * speed : 0, tvz = moving ? (mz / len) * speed : 0;
         const ax = tvx - u.vx, az = tvz - u.vz, al = Math.hypot(ax, az), maxA = U.accel * dt;
@@ -249,7 +248,8 @@ const Sim = (() => {
         u.stepAcc += sp * dt;
         if (u.stepAcc >= U.stride) {
             u.stepAcc -= U.stride;
-            if (sp > U.sneakSpeed * 1.12) Perception.noise(w, u, 'step', C().hearing.stepRange);
+            const loud = stepLoudness(sp);
+            if (loud > 0) Perception.noise(w, u, 'step', C().hearing.stepRange * loud);
             else w.events.push({ t: 'quietStep', id: u.id, x: u.x, z: u.z });
         }
         if (inp.aim !== null && inp.aim !== undefined && Number.isFinite(inp.aim)) u.aim = M.wrap(inp.aim);
@@ -298,6 +298,20 @@ const Sim = (() => {
         }
         if (inp.interact) interact(w, u);
         autoPickup(w, u);
+    }
+
+    // Walking speed for a stick pushed `ml` (0..1): none inside the dead zone,
+    // rising in a straight line to a run at unit.fullStick; `sneak` caps it at sneak speed.
+    const STICK_DEAD = 0.08;
+    function moveSpeed(ml, sneak) {
+        const U = C().unit, v = U.runSpeed * M.clamp((ml - STICK_DEAD) / (U.fullStick - STICK_DEAD), 0, 1);
+        return sneak ? Math.min(v, U.sneakSpeed) : v;
+    }
+    // How loud a footstep is at speed `sp`, 0..1: silent at sneak speed and below,
+    // rising in a straight line to 1 (heard out to hearing.stepRange) at a run.
+    function stepLoudness(sp) {
+        const U = C().unit, quiet = U.sneakSpeed * 1.05;
+        return M.clamp((sp - quiet) / (U.runSpeed - quiet), 0, 1);
     }
 
     function swapTo(w, u, slot) {
@@ -492,5 +506,5 @@ const Sim = (() => {
         w.events.push({ t: 'over', result });
     }
 
-    return { create, step, unit, local, damage, explode, addPickup, randomLoot, ammoBox, nearestInteract, pickupLabel, IDLE };
+    return { create, step, unit, local, damage, explode, addPickup, randomLoot, ammoBox, nearestInteract, pickupLabel, moveSpeed, stepLoudness, IDLE };
 })();

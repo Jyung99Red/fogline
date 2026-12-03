@@ -8,6 +8,7 @@ const Menu = (() => {
     const KEY = 'fogline.menu.v2', OLD = 'fogline.menu.v1';
     const GUNS = () => ['pistol', ...C().primaries];
     let st = { mode: 'ffa', difficulty: 'normal', tab: 'pistol', loadout: { primary: 'rifle', mods: {} } }, onStart = () => {};
+    let focus = null; // the attachment slot last touched: its effect is described under the slots
 
     function load() {
         try {
@@ -28,6 +29,8 @@ const Menu = (() => {
         document.querySelectorAll('#diff button').forEach(b => b.addEventListener('click', () => { st.difficulty = b.dataset.v; save(); Sfx.unlock(); Sfx.ui(); render(); }));
         $('btn-start').addEventListener('click', () => { Sfx.unlock(); save(); onStart({ mode: st.mode, difficulty: st.difficulty, loadout: JSON.parse(JSON.stringify(st.loadout)) }); });
         $('btn-menu-settings').addEventListener('click', () => { Sfx.unlock(); Sfx.ui(); Settings.open(); });
+        $('btn-help').addEventListener('click', () => { Sfx.unlock(); Sfx.ui(); $('help').hidden = false; });
+        $('btn-help-close').addEventListener('click', () => { Sfx.ui(); $('help').hidden = true; });
         render();
     }
 
@@ -55,27 +58,38 @@ const Menu = (() => {
         $('diff-row').style.visibility = st.mode === 'zombie' ? 'hidden' : 'visible';
         const lo = st.loadout, tab = st.tab;
         const mods = lo.mods[tab] || (lo.mods[tab] = {});
-        $('smith-guns').innerHTML = GUNS().map(t => `<button data-t="${t}" class="${t === tab ? 'on' : ''}">${t === lo.primary ? '★ ' : ''}${C().weapons[t].name}</button>`).join('');
+        // Each gun as its short name over its class ('AR-7' over '突击步枪').
+        $('smith-guns').innerHTML = GUNS().map(t => {
+            const g = C().weapons[t], kind = g.name.split(' ').slice(1).join(' ') || g.name;
+            return `<button data-t="${t}" class="${t === tab ? 'on' : ''}"><b>${t === lo.primary ? '<em>★</em>' : ''}${g.short}</b><small>${kind}</small></button>`;
+        }).join('');
         $('smith-guns').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
-            st.tab = b.dataset.t;
+            st.tab = b.dataset.t; focus = null;
             // Picking a primary to work on also makes it the one carried into zombie mode.
             if (st.tab !== 'pistol') lo.primary = st.tab;
             save(); Sfx.ui(); render();
         }));
         $('smith-note').textContent = tab === 'pistol'
-            ? 'PvP 开局只有这把手枪，主武器在地图上捡。手枪弹药无限。'
-            : `★ 僵尸模式会额外携带这把主武器。PvP 里捡到同型号的枪不会套用这里的配件。`;
+            ? 'PvP 开局只有手枪，主武器在地图上捡 · 弹药无限'
+            : '★ 僵尸模式携带这把 · PvP 捡到的枪不套用这里的配件';
+        if (!focus || !mods[focus]) focus = Weapons.SLOTS.find(k => mods[k]) || null;
         $('smith-slots').innerHTML = Weapons.SLOTS.map(slot => {
             const opts = Object.entries(C().mods[slot]);
-            return `<div class="slot"><label>${C().modSlots[slot]}</label><div class="opts">` +
-                `<button data-s="${slot}" data-m="" class="${!mods[slot] ? 'on' : ''}">无</button>` +
+            return `<div class="slot${slot === focus ? ' focus' : ''}"><label>${C().modSlots[slot]}</label><div class="opts">` +
+                `<button data-s="${slot}" data-m="" class="none ${!mods[slot] ? 'on' : ''}">无</button>` +
                 opts.map(([id, m]) => `<button data-s="${slot}" data-m="${id}" class="${mods[slot] === id ? 'on' : ''}" title="+1：${Weapons.describe(slot, id, 1)}">${m.name}</button>`).join('') +
-                `</div><div class="desc">${mods[slot] ? `+1：${Weapons.describe(slot, mods[slot], 1)}<br><span>局内再捡同款升 +2：${Weapons.describe(slot, mods[slot], 2)}</span>` : ''}</div></div>`;
+                `</div></div>`;
         }).join('');
         $('smith-slots').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
             if (b.dataset.m) mods[b.dataset.s] = b.dataset.m; else delete mods[b.dataset.s];
+            focus = b.dataset.s;
             save(); Sfx.ui(); render();
         }));
+        // What the attachment in the focused slot does, at +1 and at +2.
+        const m = focus && mods[focus];
+        $('smith-desc').innerHTML = m
+            ? `<b>${C().mods[focus][m].name}</b><i>+1：${Weapons.describe(focus, m, 1)}</i><br><span>局内再捡同款升 +2：${Weapons.describe(focus, m, 2)}</span>`
+            : '点选配件查看效果 · 局内再捡到同款配件可升到 +2';
         const base = bars(tab, {});
         $('smith-stats').innerHTML = bars(tab, mods).map(([name, v, label], i) => {
             const d = v - base[i][1], cls = Math.abs(d) < 0.005 ? '' : d > 0 ? 'up' : 'down';

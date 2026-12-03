@@ -38,6 +38,9 @@ the module.
   settings (`settings.js`), keyboard/mouse with pointer lock and touch sticks for
   both views (`input.js`), HUD, menu with the gunsmith, and `app.js`
   (frame loop, view switching, events to effects, pause/result/spectate).
+- `style.css` the look: one cut-corner box (dark fill, thin outline, two
+  corners cut at 45°) shared by panels, buttons and HUD boxes, set per
+  element with `--c` (cut size), `--edge` and `--fill`.
 - `tests/` Node tests of the simulation: `node --test tests/sim.test.cjs`.
 
 Console helpers while the game runs: `App.debug.world`,

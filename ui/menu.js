@@ -1,4 +1,5 @@
-// The title screen: mode, bot difficulty and the gunsmith. The gunsmith
+// The title screen: two drawers, one open at a time, each header showing
+// the current choice: the mode (and bot difficulty), and the gunsmith. The gunsmith
 // keeps one set of attachments per gun: the pistol's are used in every
 // mode (PvP starts with the pistol only); the starred primary is carried
 // into zombie mode. Choices are kept in localStorage when the browser allows.
@@ -7,7 +8,7 @@ const Menu = (() => {
     const $ = id => document.getElementById(id);
     const KEY = 'fogline.menu.v2', OLD = 'fogline.menu.v1';
     const GUNS = () => ['pistol', ...C().primaries];
-    let st = { mode: 'ffa', difficulty: 'normal', tab: 'pistol', loadout: { primary: 'rifle', mods: {} } }, onStart = () => {};
+    let st = { mode: 'ffa', difficulty: 'normal', tab: 'pistol', open: 'mode', loadout: { primary: 'rifle', mods: {} } }, onStart = () => {};
     let focus = null; // the attachment slot last touched: its effect is described under the slots
 
     function load() {
@@ -31,6 +32,9 @@ const Menu = (() => {
         $('btn-menu-settings').addEventListener('click', () => { Sfx.unlock(); Sfx.ui(); Settings.open(); });
         $('btn-help').addEventListener('click', () => { Sfx.unlock(); Sfx.ui(); $('help').hidden = false; });
         $('btn-help-close').addEventListener('click', () => { Sfx.ui(); $('help').hidden = true; });
+        document.querySelectorAll('#menu .drawer').forEach(d => d.querySelector('.dr-head').addEventListener('click', () => {
+            st.open = st.open === d.dataset.dr ? null : d.dataset.dr; save(); Sfx.unlock(); Sfx.ui(); render();
+        }));
         render();
     }
 
@@ -56,12 +60,18 @@ const Menu = (() => {
         document.querySelectorAll('#menu .mode').forEach(b => b.classList.toggle('on', b.dataset.mode === st.mode));
         document.querySelectorAll('#diff button').forEach(b => b.classList.toggle('on', b.dataset.v === st.difficulty));
         $('diff-row').style.visibility = st.mode === 'zombie' ? 'hidden' : 'visible';
+        document.querySelectorAll('#menu .drawer').forEach(d => d.classList.toggle('open', d.dataset.dr === st.open));
         const lo = st.loadout, tab = st.tab;
         const mods = lo.mods[tab] || (lo.mods[tab] = {});
-        // Each gun as its short name over its class ('AR-7' over '突击步枪').
+        const modList = t => Weapons.SLOTS.filter(k => lo.mods[t]?.[k]).map(k => Weapons.modShort(k, lo.mods[t][k])).join(' · ') || '无配件';
+        // Drawer headers: what is chosen now.
+        const pick = sel => document.querySelector(sel)?.textContent || '';
+        $('sum-mode').textContent = pick(`#menu .mode[data-mode="${st.mode}"] b`) + (st.mode === 'zombie' ? '' : ` · AI ${pick(`#diff button[data-v="${st.difficulty}"]`)}`);
+        $('sum-smith').innerHTML = `<em>★</em>${C().weapons[lo.primary].name} <i>${modList(lo.primary)}</i><span>${C().weapons.pistol.name} <i>${modList('pistol')}</i></span>`;
+        // The guns top to bottom: short name and class, and the attachments each one has.
         $('smith-guns').innerHTML = GUNS().map(t => {
             const g = C().weapons[t], kind = g.name.split(' ').slice(1).join(' ') || g.name;
-            return `<button data-t="${t}" class="${t === tab ? 'on' : ''}"><b>${t === lo.primary ? '<em>★</em>' : ''}${g.short}</b><small>${kind}</small></button>`;
+            return `<button data-t="${t}" class="${t === tab ? 'on' : ''}"><span class="gn"><b>${t === lo.primary ? '<em>★</em>' : ''}${g.short}</b><small>${kind}</small></span><span class="gm">${modList(t)}</span></button>`;
         }).join('');
         $('smith-guns').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
             st.tab = b.dataset.t; focus = null;

@@ -36,7 +36,7 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
    Top-right and bottom-left corners are cut off at 45°; a 1px outline runs
    round it, the diagonals drawn by two small gradients. Set --c (cut size),
    --edge (outline) and --fill (inside, a colour or a gradient). */
-.tac, .mode, .primary, .ghost, .panel, .smith, #smith-guns button, .slot button, .seg button, .panel > button, .row2 button, .rows div,
+.tac, .mode, .primary, .ghost, .panel, .drawer, #smith-guns button, .slot button, .seg button, .panel > button, .row2 button, .rows div,
 #hud-top .cell, .vitals, #weapon, #minimap-wrap, .hud-btn, #killfeed div, #btn-pick, #toast, #prompt, #buffs span, #wpn-mods i, .xh-preview, .sw {
     --c: 8px; --edge: var(--line); --fill: var(--panel);
     border: 1px solid var(--edge);
@@ -55,12 +55,6 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .ghost { --c: 6px; padding: 7px 16px; font-weight: 700; letter-spacing: 2px; }
 .ghost small { font-weight: 400; letter-spacing: 0; color: var(--dim); margin-left: 6px; font-size: 12px; }
 
-/* Section heading: an orange tick, the title, a dim note. */
-.sec { margin: 0; display: flex; align-items: baseline; gap: 10px; font-size: 14px; font-weight: 800; letter-spacing: 3px; white-space: nowrap; }
-.sec::before { content: ''; align-self: center; width: 3px; height: 13px; background: var(--accent); flex: none; }
-.sec small { font-size: 11.5px; font-weight: 400; letter-spacing: 0.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
-.sec small.hot { color: var(--accent); }
-
 /* ---------- menu ---------- */
 #menu {
     position: fixed; inset: 0; z-index: 20; overflow-y: auto;
@@ -70,22 +64,38 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
         linear-gradient(90deg, rgba(7, 9, 11, 0.94), rgba(7, 9, 11, 0.72) 45%, rgba(7, 9, 11, 0.86));
 }
 .menu-inner {
-    min-height: 100%; max-width: 1180px; margin: 0 auto;
-    padding: max(18px, var(--safe-t)) max(24px, var(--safe-r)) 18px max(24px, var(--safe-l));
-    display: grid; grid-template-columns: minmax(270px, 0.82fr) 1.3fr; grid-template-rows: auto auto; gap: 16px 22px; align-content: center;
+    min-height: 100%; max-width: 1120px; margin: 0 auto;
+    padding: max(18px, var(--safe-t)) max(24px, var(--safe-r)) max(16px, var(--safe-b)) max(24px, var(--safe-l));
+    display: flex; flex-direction: column; justify-content: center; gap: 10px;
 }
-.topbar { grid-column: 1 / -1; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 10px; border-bottom: 1px solid var(--line); position: relative; }
+.topbar { display: flex; align-items: flex-end; padding-bottom: 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); position: relative; }
 .topbar::after { content: ''; position: absolute; left: 0; bottom: -1px; width: 120px; height: 2px; background: var(--accent); }
 .logo { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .logo h1 { margin: 0; font-size: 40px; line-height: 1; font-weight: 900; letter-spacing: 6px; white-space: nowrap; }
 .logo div { display: grid; gap: 2px; min-width: 0; }
 .logo b { font-family: var(--num); font-size: 15px; letter-spacing: 8px; color: var(--accent); }
 .logo span { font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.top-actions { display: flex; gap: 8px; flex: none; }
 
-.play { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.modes { display: grid; gap: 8px; counter-reset: mode; }
-.mode { position: relative; text-align: left; padding: 11px 16px 12px; display: grid; gap: 2px; }
+/* Drawers: a header row (title, what is chosen now, an arrow) over a body that folds away. */
+.drawer { --c: 12px; }
+.drawer.open, .drawer:has(.dr-head:hover) { --edge: var(--line-hi); }
+.drawer.open { --edge: rgba(255, 154, 42, 0.5); }
+.dr-head { width: 100%; display: flex; align-items: center; gap: 14px; padding: 12px 18px; border: 0; background: none; text-align: left; }
+.dr-title { flex: none; display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 800; letter-spacing: 3px; }
+.dr-title::before { content: ''; width: 3px; height: 15px; background: var(--accent); }
+.dr-sum { flex: 1; min-width: 0; padding-left: 14px; border-left: 1px solid var(--line); color: var(--text); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dr-sum em { font-style: normal; color: var(--accent); margin-right: 3px; }
+.dr-sum i { font-style: normal; color: var(--accent2); font-size: 12px; margin-left: 4px; }
+.dr-sum span { margin-left: 18px; color: var(--dim); }
+.dr-arrow { flex: none; width: 9px; height: 9px; margin: 0 4px 4px 0; border-right: 2px solid var(--dim); border-bottom: 2px solid var(--dim); transform: rotate(45deg); transition: transform .15s; }
+.drawer.open .dr-arrow { transform: rotate(-135deg); margin: 4px 4px 0 0; border-color: var(--accent); }
+.dr-body { display: none; border-top: 1px solid var(--line); padding: 12px 18px 16px; }
+.drawer.open .dr-body { display: grid; animation: drop .18s ease-out; }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
+
+.drawer[data-dr=mode] .dr-body { gap: 12px; }
+.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; counter-reset: mode; }
+.mode { position: relative; text-align: left; padding: 11px 16px 12px; display: grid; gap: 2px; align-content: start; }
 .mode::after { counter-increment: mode; content: '0' counter(mode); position: absolute; right: 14px; top: 9px; font: 700 12px var(--num); color: var(--dim); letter-spacing: 1px; }
 .mode b { font-size: 17px; letter-spacing: 1px; }
 .mode span { color: var(--dim); font-size: 12.5px; }
@@ -96,16 +106,20 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .seg { display: inline-flex; gap: 3px; }
 .seg button { --c: 5px; padding: 6px 14px; font-size: 13px; }
 .seg button.on { --edge: var(--accent); --fill: var(--accent); color: var(--ink); font-weight: 800; }
-#btn-start { margin-top: auto; width: 100%; padding: 15px; font-size: 19px; }
 
-.smith { --c: 14px; padding: 14px 16px 16px; display: grid; gap: 10px; align-content: start; min-width: 0; }
-#smith-guns { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
-#smith-guns button { --c: 6px; padding: 6px 4px; display: grid; gap: 0; line-height: 1.25; min-width: 0; }
-#smith-guns b { font: 700 15px var(--num); letter-spacing: 0.5px; white-space: nowrap; }
-#smith-guns b em { font-style: normal; color: var(--accent); margin-right: 3px; }
-#smith-guns small { font-size: 11px; color: var(--dim); white-space: nowrap; }
-#smith-guns button.on { --edge: var(--accent); --fill: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
+/* Gunsmith: the guns top to bottom, the attachment slots, the numbers on the right. */
+.smith { grid-template-columns: 200px minmax(0, 1fr) 310px; gap: 16px; align-items: start; }
+#smith-guns { display: grid; gap: 5px; }
+#smith-guns button { --c: 6px; display: grid; gap: 1px; padding: 6px 10px 7px 12px; text-align: left; min-width: 0; }
+.gn { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; line-height: 1.2; }
+.gn b { font: 700 15px var(--num); letter-spacing: 0.5px; }
+.gn b em { font-style: normal; color: var(--accent); margin-right: 3px; }
+.gn small { font-size: 11.5px; color: var(--dim); }
+.gm { font-size: 11px; line-height: 1.2; color: var(--accent2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#smith-guns button.on { --edge: var(--accent); --fill: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 #smith-guns button.on small { color: var(--text); }
+.smith-mid { display: grid; gap: 8px; min-width: 0; }
+#smith-note { margin: 0; font-size: 12px; color: var(--accent); }
 #smith-slots { display: grid; gap: 5px; }
 .slot { display: grid; grid-template-columns: 40px 1fr; gap: 8px; align-items: center; }
 .slot label { color: var(--dim); font-size: 12.5px; letter-spacing: 1px; }
@@ -118,8 +132,8 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 #smith-desc b { color: var(--text); font-weight: 700; margin-right: 6px; }
 #smith-desc i { font-style: normal; color: var(--accent2); }
 #smith-desc span { color: var(--gold); }
-#smith-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 22px; border-top: 1px solid var(--line); padding-top: 10px; }
-.stat { display: grid; grid-template-columns: 30px 1fr auto; gap: 8px; align-items: center; font-size: 12px; }
+#smith-stats { display: grid; gap: 6px; border-left: 1px solid var(--line); padding-left: 16px; }
+.stat { display: grid; grid-template-columns: 30px 1fr 92px; gap: 8px; align-items: center; font-size: 12px; }
 .stat span { color: var(--dim); }
 .stat em { font: 600 12.5px var(--num); font-variant-numeric: tabular-nums; text-align: right; color: var(--text); white-space: nowrap; }
 .sb { position: relative; height: 5px; background: rgba(255, 255, 255, 0.08); }
@@ -127,6 +141,10 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .sb i { display: block; height: 100%; background: #cdd5dc; transition: width .2s; }
 .stat.up .sb i { background: var(--good); } .stat.up em { color: var(--good); }
 .stat.down .sb i { background: var(--danger); } .stat.down em { color: var(--danger); }
+
+.bottombar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; }
+.actions { display: flex; gap: 8px; }
+#btn-start { width: min(380px, 42%); padding: 14px; font-size: 19px; }
 
 /* ---------- overlays ---------- */
 .overlay { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(4, 6, 8, 0.66); backdrop-filter: blur(3px); }
@@ -182,9 +200,9 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 #hud-top .cell.warn { --edge: var(--danger); --fill: rgba(60, 8, 14, 0.75); }
 #hud-top .cell.warn b, #hud-top .cell.warn small { color: #ff8a94; }
 
-#minimap-wrap { --c: 10px; --edge: var(--line-hi); --fill: #0c0f13; position: absolute; top: calc(10px + var(--safe-t)); right: calc(10px + var(--safe-r)); padding: 3px; }
+#minimap-wrap { --c: 10px; --edge: var(--line-hi); --fill: #0c0f13; position: absolute; top: calc(10px + var(--safe-t)); left: calc(10px + var(--safe-l)); padding: 3px; }
 #minimap { display: block; width: 162px; height: 162px; }
-#killfeed { position: absolute; top: calc(186px + var(--safe-t)); right: calc(10px + var(--safe-r)); display: grid; gap: 3px; justify-items: end; font-size: 12.5px; }
+#killfeed { position: absolute; top: calc(60px + var(--safe-t)); right: calc(10px + var(--safe-r)); display: grid; gap: 3px; justify-items: end; font-size: 12.5px; }
 #killfeed div { --c: 5px; --fill: rgba(8, 10, 13, 0.7); padding: 3px 10px; transition: opacity .4s; }
 #killfeed i { color: var(--accent); font-style: normal; margin: 0 5px; font-size: 11.5px; }
 #announce { position: absolute; top: 18%; left: 0; right: 0; display: grid; justify-items: center; opacity: 0; transition: opacity .35s; text-shadow: 0 2px 12px #000; padding: 8px 0 10px; background: linear-gradient(90deg, transparent 15%, rgba(0, 0, 0, 0.5) 38%, rgba(0, 0, 0, 0.5) 62%, transparent 85%); }
@@ -283,8 +301,8 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .edge { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; --c: #ffa040; }
 .edge::before { content: ''; position: absolute; left: -12px; top: -9px; border-left: 20px solid var(--c); border-top: 9px solid transparent; border-bottom: 9px solid transparent; filter: drop-shadow(0 0 4px var(--c)); }
 /* Above the touch zones, which would otherwise take the tap. */
-.hud-btn { --c: 6px; --fill: rgba(10, 14, 18, 0.72); position: absolute; z-index: 2; top: calc(10px + var(--safe-t)); right: calc(186px + var(--safe-r)); width: 40px; height: 40px; padding: 0; font-size: 13px; }
-.hud-btn.view { right: calc(232px + var(--safe-r)); width: 52px; font-size: 12.5px; letter-spacing: 1px; }
+.hud-btn { --c: 6px; --fill: rgba(10, 14, 18, 0.72); position: absolute; z-index: 2; top: calc(10px + var(--safe-t)); right: calc(10px + var(--safe-r)); width: 40px; height: 40px; padding: 0; font-size: 13px; }
+.hud-btn.view { right: calc(56px + var(--safe-r)); width: 52px; font-size: 12.5px; letter-spacing: 1px; }
 
 /* ---------- touch ---------- */
 #touch { position: absolute; inset: 0; pointer-events: none; }
@@ -329,43 +347,53 @@ body.touch #ammo-max { font-size: 14px; }
 
 /* ---------- short screens (phones held sideways) ---------- */
 @media (max-height: 520px) {
-    .menu-inner { padding: max(8px, var(--safe-t)) max(14px, var(--safe-r)) 8px max(14px, var(--safe-l)); gap: 8px 14px; grid-template-columns: minmax(250px, 0.8fr) 1.4fr; grid-template-rows: auto 1fr; }
-    /* The logo bar sits over the left column; the gunsmith takes the full height on the right. */
-    .topbar { grid-column: 1; padding-bottom: 6px; align-items: center; gap: 8px; }
+    /* The buttons stay pinned to the bottom; the open drawer takes what is left. */
+    .menu-inner { padding: max(8px, var(--safe-t)) max(14px, var(--safe-r)) max(8px, var(--safe-b)) max(14px, var(--safe-l)); gap: 6px; justify-content: flex-start; }
+    .topbar { padding-bottom: 5px; margin-bottom: 0; }
     .topbar::after { width: 64px; }
-    .smith { grid-column: 2; grid-row: 1 / span 2; }
     .logo { gap: 8px; }
-    .logo h1 { font-size: 22px; letter-spacing: 3px; }
+    .logo h1 { font-size: 20px; letter-spacing: 3px; }
     .logo b { font-size: 11px; letter-spacing: 4px; }
     .logo span { display: none; }
-    .top-actions { gap: 5px; }
-    .ghost { --c: 5px; padding: 4px 9px; font-size: 12px; letter-spacing: 1px; }
-    .ghost small { display: none; }
-    .play { gap: 6px; }
-    .sec { font-size: 12.5px; letter-spacing: 2px; }
-    .sec small { font-size: 10.5px; }
-    .modes { gap: 5px; }
+    .drawer { --c: 9px; }
+    .dr-head { padding: 5px 12px; gap: 10px; }
+    .dr-title { font-size: 13.5px; letter-spacing: 2px; gap: 8px; }
+    .dr-title::before { height: 12px; }
+    .dr-sum { font-size: 12.5px; padding-left: 10px; }
+    .dr-sum i { font-size: 11px; }
+    .dr-sum span { margin-left: 12px; }
+    .dr-body { padding: 7px 10px 8px; }
+    .drawer[data-dr=mode] .dr-body { gap: 7px; }
+    .modes { gap: 6px; }
     .mode { padding: 6px 12px 7px; gap: 0; }
     .mode::after { top: 6px; font-size: 11px; }
     .mode b { font-size: 14.5px; }
     .mode span { font-size: 11px; }
     .row label { font-size: 12px; }
     .seg button { padding: 4px 12px; font-size: 12.5px; }
-    #btn-start { padding: 10px; font-size: 16px; }
-    .smith { --c: 10px; padding: 8px 12px 10px; gap: 6px; }
-    #smith-guns { gap: 4px; }
-    #smith-guns button { padding: 2px 2px 3px; line-height: 1.2; }
-    #smith-guns b { font-size: 13px; }
-    #smith-guns small { font-size: 9.5px; }
+    .smith { grid-template-columns: 132px minmax(0, 1fr) 236px; gap: 10px; }
+    #smith-guns { gap: 3px; }
+    #smith-guns button { padding: 2px 8px 2px 9px; gap: 0; }
+    .gn { gap: 4px; line-height: 1.15; }
+    .gn b { font-size: 12.5px; }
+    .gn small { font-size: 10px; }
+    .gm { font-size: 9.5px; line-height: 1.15; }
+    .smith-mid { gap: 5px; }
+    #smith-note { font-size: 11px; line-height: 1.3; }
     #smith-slots { gap: 4px; }
     .slot { grid-template-columns: 30px 1fr; gap: 6px; }
     .slot label { font-size: 11.5px; letter-spacing: 0; }
     .slot .opts { gap: 4px; }
     .slot button { padding: 4px 4px; font-size: 12px; }
-    #smith-desc { font-size: 11px; line-height: 1.35; }
-    #smith-stats { gap: 2px 16px; padding-top: 6px; }
-    .stat { font-size: 11px; gap: 6px; grid-template-columns: 26px 1fr auto; }
+    #smith-desc { font-size: 11px; line-height: 1.35; min-height: 2.7em; }
+    #smith-stats { gap: 2px; padding-left: 10px; }
+    .stat { font-size: 11px; gap: 6px; grid-template-columns: 26px 1fr 78px; line-height: 1.3; }
     .stat em { font-size: 11.5px; }
+    .bottombar { margin-top: auto; }
+    .actions { gap: 5px; }
+    .ghost { --c: 5px; padding: 6px 12px; font-size: 12.5px; letter-spacing: 1px; }
+    .ghost small { display: none; }
+    #btn-start { width: 44%; padding: 9px; font-size: 16px; }
     .panel { padding: 14px 18px 16px; gap: 7px; }
     .panel h2 { font-size: 22px; }
     .panel > button, .panel > button.primary { padding: 8px; }
@@ -378,26 +406,37 @@ body.touch #ammo-max { font-size: 14px; }
     #hud-top .cell.main { min-width: 96px; }
     #hud-top .cell small { font-size: 9.5px; }
     #hud-top .cell b { font-size: 16px; }
-    #minimap-wrap { top: calc(6px + var(--safe-t)); right: calc(8px + var(--safe-r)); padding: 2px; }
+    #minimap-wrap { top: calc(6px + var(--safe-t)); left: calc(8px + var(--safe-l)); padding: 2px; }
     #minimap { width: 112px; height: 112px; }
-    #killfeed { top: calc(128px + var(--safe-t)); right: calc(8px + var(--safe-r)); font-size: 11.5px; }
-    .hud-btn { top: calc(6px + var(--safe-t)); right: calc(130px + var(--safe-r)); width: 36px; height: 36px; }
-    .hud-btn.view { right: calc(170px + var(--safe-r)); width: 46px; }
+    #killfeed { top: calc(50px + var(--safe-t)); right: calc(8px + var(--safe-r)); font-size: 11.5px; }
+    .hud-btn { top: calc(6px + var(--safe-t)); right: calc(8px + var(--safe-r)); width: 36px; height: 36px; }
+    .hud-btn.view { right: calc(48px + var(--safe-r)); width: 46px; }
     #announce { top: 22%; }
     #announce .big { font-size: 28px; letter-spacing: 6px; }
     #announce .small { font-size: 13px; }
 }
-/* Narrow phones: just the title; very short ones: tighter gunsmith rows. */
+/* Narrow phones: just the title; very short ones: tighter rows. */
 @media (max-height: 520px) and (max-width: 800px) {
     .logo div { display: none; }
+    .smith { grid-template-columns: 122px minmax(0, 1fr) 214px; }
 }
 @media (max-height: 359px) {
-    .smith { padding: 6px 10px 8px; gap: 4px; }
-    .slot button { padding: 3px 4px; }
-    #smith-desc { min-height: 2.7em; }
-    #smith-stats { gap: 1px 14px; padding-top: 4px; }
+    .dr-head { padding: 4px 12px; }
+    .smith-mid, #smith-slots { gap: 3px; }
+    .slot button { padding: 2px 4px; }
+    #smith-guns { gap: 2px; }
+    #smith-guns button { padding: 1px 8px 1px 9px; }
+    #smith-stats { gap: 0; }
     .stat { line-height: 1.25; }
+    #btn-start { padding: 8px; }
 }
-@media (max-width: 760px) and (orientation: portrait) {
-    .menu-inner { grid-template-columns: 1fr; }
+/* Shortest phones (320 px tall): no title bar, so the gunsmith still fits. */
+@media (max-height: 335px) {
+    .topbar { display: none; }
+}
+/* Narrow windows: the gunsmith in two columns, its numbers below; modes stacked. */
+@media (max-width: 720px) and (min-height: 521px) {
+    .modes { grid-template-columns: 1fr; }
+    .smith { grid-template-columns: 120px minmax(0, 1fr); }
+    #smith-stats { grid-column: 1 / -1; border-left: 0; padding-left: 0; }
 }

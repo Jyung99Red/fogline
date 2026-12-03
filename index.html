@@ -70,30 +70,40 @@
                     <h1>雾线</h1>
                     <div><b>FOGLINE</b><span>视野之外，皆是未知。听脚步，辨方向。</span></div>
                 </div>
-                <div class="top-actions">
+            </header>
+            <!-- Drawers: each header shows the current choice; one open at a time. -->
+            <section class="drawer" data-dr="mode">
+                <button class="dr-head"><span class="dr-title">游戏模式</span><span class="dr-sum" id="sum-mode"></span><i class="dr-arrow"></i></button>
+                <div class="dr-body">
+                    <div class="modes">
+                        <button class="mode" data-mode="ffa"><b>4 人乱斗</b><span>四角出生 · 安全区向中心收缩 · 活到最后</span></button>
+                        <button class="mode" data-mode="duo"><b>2v2 组队</b><span>你和 AI 队友，对阵两名 AI</span></button>
+                        <button class="mode" data-mode="zombie"><b>僵尸围城</b><span>守在地图中心，撑过一波又一波</span></button>
+                    </div>
+                    <div class="row" id="diff-row"><label>AI 难度</label>
+                        <div class="seg" id="diff"><button data-v="easy">简单</button><button data-v="normal">普通</button><button data-v="hard">困难</button></div>
+                    </div>
+                </div>
+            </section>
+            <section class="drawer" data-dr="smith">
+                <button class="dr-head"><span class="dr-title">改装台</span><span class="dr-sum" id="sum-smith"></span><i class="dr-arrow"></i></button>
+                <div class="dr-body smith">
+                    <div id="smith-guns"></div>
+                    <div class="smith-mid">
+                        <p id="smith-note"></p>
+                        <div id="smith-slots"></div>
+                        <p id="smith-desc"></p>
+                    </div>
+                    <div id="smith-stats"></div>
+                </div>
+            </section>
+            <footer class="bottombar">
+                <div class="actions">
                     <button id="btn-help" class="ghost">操作说明</button>
                     <button id="btn-menu-settings" class="ghost">设置 <small>视角 · 灵敏度 · 准星</small></button>
                 </div>
-            </header>
-            <section class="play">
-                <h2 class="sec">模式</h2>
-                <div class="modes">
-                    <button class="mode" data-mode="ffa"><b>4 人乱斗</b><span>四角出生 · 安全区向中心收缩 · 活到最后</span></button>
-                    <button class="mode" data-mode="duo"><b>2v2 组队</b><span>你和 AI 队友，对阵两名 AI</span></button>
-                    <button class="mode" data-mode="zombie"><b>僵尸围城</b><span>守在地图中心，撑过一波又一波</span></button>
-                </div>
-                <div class="row" id="diff-row"><label>AI 难度</label>
-                    <div class="seg" id="diff"><button data-v="easy">简单</button><button data-v="normal">普通</button><button data-v="hard">困难</button></div>
-                </div>
                 <button id="btn-start" class="primary">开始游戏</button>
-            </section>
-            <section class="smith">
-                <h2 class="sec">改装台 <small id="smith-note" class="hot"></small></h2>
-                <div id="smith-guns"></div>
-                <div id="smith-slots"></div>
-                <p id="smith-desc"></p>
-                <div id="smith-stats"></div>
-            </section>
+            </footer>
         </div>
     </div>
 

@@ -250,6 +250,15 @@ const gameConfig = {
     // drifts the aim toward the walk at `moveTurn`. Firing is automatic (autoFire).
     touch: { stick: 62, deadzone: 0.18, aimTurn: 11, moveTurn: 2.2, aimLine: 0.9 },
 
+    // From above, a red fan from your gun shows where your next rounds may go,
+    // out to the first wall or the gun's range, every frame: wider on the move
+    // and in long bursts, narrower down the sights. Single rounds scatter in a
+    // bell curve, so it is drawn `sigmas` deviations wide (2: 19 rounds in 20
+    // stay inside); a shotgun's pellets fill it. fill / edge: opacity by the
+    // gun, fading to `far` of that at full range; busy: share left while the
+    // hands cannot fire (reload, swap, throw).
+    spreadFan: { color: 0xff3030, sigmas: 2, fill: 0.24, edge: 0.75, far: 0.15, line: 0.05, start: 0.9, ease: 22, busy: 0.35 },
+
     // Phones fire by themselves, in both views: while an enemy your team sees
     // is on the aim line (the line passes within its body plus `margin`
     // metres, wider by a shotgun's spread), in range and with a clear shot.
@@ -288,7 +297,7 @@ const gameConfig = {
     },
 
     hearing: {
-        stepRange: 15,       // footsteps at a full run carry this far (less when slower)
+        stepRange: 12,       // footsteps at a full run carry this far (less when slower)
         shotRange: 34,       // an unsuppressed shot carries this far
         zombieStepRange: 10,
         groanRange: 16,

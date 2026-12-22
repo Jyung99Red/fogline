@@ -116,7 +116,7 @@ test('footsteps carry further the harder the stick is pushed; slow walking is si
     const [creep, walk, jog, run_] = r;
     assert.strictEqual(creep.steps, 0, 'a light push walks silently');
     assert.ok(walk.range > 0 && walk.range < jog.range && jog.range < run_.range, JSON.stringify(r));
-    assert.strictEqual(run_.range, 15);
+    assert.strictEqual(run_.range, run("gameConfig.hearing.stepRange"));
     // Speed follows the push in a straight line, and the range follows the speed.
     assert.ok(walk.speed < jog.speed && jog.speed < run_.speed);
     const k = (jog.range - walk.range) / (jog.speed - walk.speed), k2 = (run_.range - jog.range) / (run_.speed - jog.speed);

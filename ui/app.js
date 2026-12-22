@@ -523,7 +523,7 @@ const App = (() => {
     // ---- the frame ----
     // Degrees the first-person view turned this frame [left, up], and the zoom of its last frame.
     const turn = [0, 0];
-    let lastZoom = 1;
+    let lastZoom = 1, fanHalf = -1; // (half the spread fan as drawn, radians)
     function frame(now) {
         requestAnimationFrame(frame);
         const dt = Math.min(0.1, Math.max(0, (now - last) / 1000) || 0);
@@ -617,6 +617,13 @@ const App = (() => {
         } else WorldView.setAimLine(0, 0, 0, 0);
         // A grenade in hand: where it will go.
         const nd = state === 'play' && me && me.alive && v === me ? Input.nade : null;
+        // From above, how far your shots may stray (in first person the crosshair says it).
+        if (state === 'play' && !fps && me && me.alive && v === me && !nd) {
+            const F = C().spreadFan, w = me.weapons[me.cur], s = w.s, half = Weapons.spread(me, w) * (s.pellets > 1 ? 1 : F.sigmas);
+            fanHalf = fanHalf < 0 ? half : fanHalf + (half - fanHalf) * M.damp(F.ease, dt);
+            const busy = me.swapT > 0 || me.throwT > 0 || (w.reloadT > 0 && !(s.shell && w.ammo > 0)) || w.ammo <= 0;
+            WorldView.setSpread(world.map, fx, fz, cmd.aim ?? me.aim, fanHalf, s.range, busy ? F.busy : 1);
+        } else { fanHalf = -1; WorldView.setSpread(world.map, 0, 0, 0, 0, 1, 0); }
         WorldView.setThrow(world.map, fx, fz, nd ? nd.aim : 0, nd ? nd.d : 0, nd ? nd.kind : null);
         WorldView.render(world, dt, canSee, team);
         if (state === 'play' && me) Hud.update(dt, world, v, me, seen, { fps, yaw: rig.yaw, fov, scoped, round: online ? `${online.setup.round + 1}/${online.setup.rounds}` : null });

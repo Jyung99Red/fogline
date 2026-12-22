@@ -8,7 +8,7 @@ const WorldView = (() => {
     // Two cameras and their rigs: top-down and first person. `mode` picks one.
     let topCam, fpsCam, top, fps, viewmodel, mode = 'top', fog = null;
     let visRT, visScene, visCam, fans = [];
-    let bushMat, zoneWall, zoneNext, zoneMat, aimLine = null, throwLine = null, throwRing = null, floorGun = null;
+    let bushMat, zoneWall, zoneNext, zoneMat, aimLine = null, spreadFan = null, throwLine = null, throwRing = null, floorGun = null;
     // Pick-ups as the local team knows them: unseen ones are not drawn; seen ones
     // stay drawn (darkened outside sight); one taken while out of sight stays as
     // a dark memory until its spot is seen again.
@@ -51,6 +51,15 @@ const WorldView = (() => {
         aimLine = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.5, toneMapped: false }));
         aimLine.visible = false; aimLine.renderOrder = 6;
         scene.add(aimLine);
+        // The spread of your shots: FAN_RAYS rays, each a near and a far point, and a strip along either side.
+        const sg = new THREE.BufferGeometry(), n = FAN_RAYS * 2 + 8, si = [];
+        for (let i = 0; i < FAN_RAYS - 1; i++) { const a = i * 2; si.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+        for (let e = 0; e < 2; e++) { const a = FAN_RAYS * 2 + e * 4; si.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+        sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
+        sg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 4).fill(1), 4).setUsage(THREE.DynamicDrawUsage)); sg.setIndex(si);
+        spreadFan = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ color: C().spreadFan.color, vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+        spreadFan.visible = false; spreadFan.frustumCulled = false; spreadFan.renderOrder = 5;
+        scene.add(spreadFan);
         // Aiming a grenade: its path, bounces and all, and the ground it will reach.
         throwLine = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 8, 6), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthTest: false, toneMapped: false }), 64);
         throwLine.instanceMatrix.setUsage(THREE.DynamicDrawUsage); throwLine.frustumCulled = false; throwLine.visible = false; throwLine.renderOrder = 7;
@@ -404,6 +413,27 @@ const WorldView = (() => {
         aimLine.material.color.setHex(firing ? 0xff4a4a : 0xffffff);
     }
 
+    // The red fan of your shots from (x, z) along `aim`, `half` radians either side, out to
+    // `range` metres or the first thing that stops a bullet; `k` scales its opacity (0 hides it).
+    const FAN_RAYS = 25;
+    function setSpread(map, x, z, aim, half, range, k) {
+        spreadFan.visible = k > 0;
+        if (!spreadFan.visible) return;
+        const F = C().spreadFan, p = spreadFan.geometry.attributes.position, c = spreadFan.geometry.attributes.color;
+        const put = (i, px, pz, a) => { p.setXYZ(i, px, 1.06, pz); c.setW(i, a); };
+        const fade = d => M.lerp(1, F.far, d / range) * k;
+        for (let i = 0; i < FAN_RAYS; i++) {
+            const a = aim + (i / (FAN_RAYS - 1) * 2 - 1) * half, dx = Math.cos(a), dz = Math.sin(a);
+            const d = Math.max(F.start, GameMap.raycast(map, x, z, dx, dz, range, GameMap.shotBlock));
+            put(i * 2, x + dx * F.start, z + dz * F.start, F.fill * k); put(i * 2 + 1, x + dx * d, z + dz * d, F.fill * fade(d));
+            if (i > 0 && i < FAN_RAYS - 1) continue;
+            const s = i ? 1 : -1, o = FAN_RAYS * 2 + (i ? 4 : 0), wx = -dz * s * F.line, wz = dx * s * F.line;
+            put(o, x + dx * F.start, z + dz * F.start, F.edge * k); put(o + 1, x + dx * d, z + dz * d, F.edge * fade(d));
+            put(o + 2, x + dx * F.start + wx, z + dz * F.start + wz, F.edge * k); put(o + 3, x + dx * d + wx, z + dz * d + wz, F.edge * fade(d));
+        }
+        p.needsUpdate = c.needsUpdate = true;
+    }
+
     // Aiming a grenade of `kind` from (x, z) along `aim`, `dist` metres out; null kind hides it.
     const path = [], tm = new THREE.Matrix4();
     function setThrow(map, x, z, aim, dist, kind) {
@@ -436,7 +466,7 @@ const WorldView = (() => {
     function metresPerPixel() { return top.metresPerPixel(window.innerHeight); }
 
     return {
-        init, buildMap, renderVision, setMode, updateTop, updateFps, render, addTrauma, kick, project, screenToGround, metresPerPixel, setBushFade, setAimLine, setThrow, fpsMuzzleWorld,
+        init, buildMap, renderVision, setMode, updateTop, updateFps, render, addTrauma, kick, project, screenToGround, metresPerPixel, setBushFade, setAimLine, setSpread, setThrow, fpsMuzzleWorld,
         get scene() { return scene; }, get camera() { return mode === 'fps' ? fpsCam : topCam; }, get renderer() { return renderer; },
         get mode() { return mode; }, get top() { return top; }, get fps() { return fps; }, get viewmodel() { return viewmodel; }
     };

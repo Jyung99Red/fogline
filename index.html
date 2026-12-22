@@ -17,11 +17,11 @@
             scripts: [
                 'game_config.js', 'vendor/peerjs/peerjs.min.js',
                 'core/math.js', 'core/loop.js', 'core/map.js', 'core/weapons.js', 'core/perception.js',
-                'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/autofire.js', 'core/match.js', 'core/netsync.js',
+                'core/zone.js', 'core/nades.js', 'core/range.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/autofire.js', 'core/match.js', 'core/netsync.js',
                 'net/link.js', 'net/room.js',
-                'render/rig/weapon_anim.js', 'render/rig/topdown_rig.js', 'render/rig/fps_rig.js', 'render/rig/viewmodel.js',
-                'render/vis_shader.js', 'render/world_view.js', 'render/figures.js', 'render/fx.js',
-                'ui/sfx_synth.js', 'ui/sfx.js', 'ui/settings.js', 'ui/input.js', 'ui/hud.js', 'ui/menu.js', 'ui/online.js', 'ui/app.js'
+                'render/rig/weapon_anim.js', 'render/rig/action_clock.js', 'render/rig/topdown_rig.js', 'render/rig/fps_rig.js', 'render/rig/gun_rig.js', 'render/rig/viewmodel.js',
+                'render/vis_shader.js', 'render/gun_data.js', 'render/gun_models.js', 'render/world_view.js', 'render/figures.js', 'render/fx.js',
+                'ui/sfx_synth.js', 'ui/foley_synth.js', 'ui/sfx.js', 'ui/settings.js', 'ui/input.js', 'ui/hud.js', 'ui/menu.js', 'ui/online.js', 'ui/app.js'
             ],
             // The files' version, for the browser's cache. A published site (https, GitHub
             // Pages) stamps every file with its deploy time: the same until the next deploy.
@@ -38,6 +38,7 @@
     <canvas id="game"></canvas>
 
     <div id="hud" hidden>
+        <div id="scope" hidden></div>
         <div id="vignette"></div>
         <div id="hurtflash"></div>
         <div id="hud-top"></div>
@@ -59,6 +60,7 @@
                 <div id="ammo"><span id="ammo-cur"></span><span id="ammo-max"></span></div>
                 <div class="w-side"><div id="ammo-mags"></div><div id="wpn-alt"></div></div>
             </div>
+            <div id="wpn-nades"></div>
         </div>
         <div id="prompt"></div>
         <div id="crosshair">
@@ -80,6 +82,9 @@
             <button id="btn-reload" class="tbtn">换弹</button>
             <button id="btn-swap" class="tbtn">切枪</button>
             <button id="btn-pick" class="tbtn pick" hidden>拾取</button>
+            <button id="btn-frag" class="tbtn nade">手雷</button>
+            <button id="btn-smoke" class="tbtn nade">烟雾</button>
+            <button id="btn-ads" class="tbtn">瞄准</button>
             <button id="btn-fire" class="tbtn fire">开火</button>
         </div>
     </div>
@@ -105,11 +110,12 @@
                             <button class="mode" data-mode="ffa"><b>4 人乱斗</b><span>四角出生 · 安全区向中心收缩 · 活到最后</span></button>
                             <button class="mode" data-mode="duo"><b>2v2 组队</b><span>你和 AI 队友，对阵两名 AI</span></button>
                             <button class="mode" data-mode="zombie"><b>僵尸围城</b><span>守在地图中心，撑过一波又一波</span></button>
+                            <button class="mode" data-mode="range"><b>训练场</b><span>试枪、练换弹、扔手雷 · 靶子会站起来</span></button>
                         </div>
                         <div class="row" id="diff-row">
                             <span class="grp" id="diff-grp"><label>AI 难度</label>
                                 <span class="seg" id="diff"><button data-v="easy">简单</button><button data-v="normal">普通</button><button data-v="hard">困难</button></span></span>
-                            <span class="grp"><label>地图</label>
+                            <span class="grp" id="map-grp"><label>地图</label>
                                 <span class="seg" id="map"><button data-v="small">小</button><button data-v="medium">中</button><button data-v="large">大</button></span></span>
                         </div>
                     </section>
@@ -198,8 +204,10 @@
     <div id="help" class="overlay" hidden>
         <div class="panel wide help-body">
             <h2>操作说明</h2>
-            <p><b>电脑</b>WASD 移动 · 鼠标瞄准 · 左键射击 · Shift 静步（无脚步声）· R 换弹 · Q/1/2/滚轮 切枪 · E 或右键 拾取武器/配件 · V 切换俯视角/第一人称 · Esc 暂停</p>
-            <p><b>手机（横屏）</b>左摇杆移动，推得越多走得越快、脚步声传得越远，轻推是静步（无声）· 自动射击：看得见的敌人在枪线上就自动开火 · 俯视角右摇杆只转朝向（指向敌人附近会吸附过去）· 第一人称右半屏拖动转视角，也可按「开火」手动射击</p>
+            <p><b>电脑</b>WASD 移动 · 鼠标瞄准 · 左键射击 · 按住右键 举枪瞄准（更准，走得慢）· Shift 静步（无脚步声）· R 换弹 · Q/1/2/滚轮 切枪 · E 或轻点右键 拾取武器/配件 · 按住 G 手雷、T 烟雾弹 看落点，松开扔出（按右键收回）· I 检视武器 · V 切换俯视角/第一人称 · Esc 暂停</p>
+            <p><b>手机（横屏）</b>左摇杆移动，推得越多走得越快、脚步声传得越远，轻推是静步（无声）· 自动射击：看得见的敌人在枪线上就自动开火 · 俯视角右摇杆只转朝向（指向敌人附近会吸附过去）· 第一人称右半屏拖动转视角，也可按「开火」手动射击 · 「手雷」「烟雾」轻点朝当前方向扔，按住拖动选落点，拖回按钮上取消</p>
+            <p><b>换弹</b>弹匣里还有子弹时换得更快；打空后要拉栓，会慢一点，并且会自动换弹。新弹匣插好后子弹就算数，这时切枪也不会白换。霰弹枪一发发装，开火随时打断。</p>
+            <p><b>投掷物</b>每局自带，地图上没有。手雷落地会显示爆炸范围，墙能挡住；烟雾弹挡住双方视线，贴身才看得见。</p>
             <p><b>视野</b>你只能看到前方视野锥和身边一小圈。看不见的敌人奔跑、开枪会在地上显示波纹并发出方位声音。</p>
             <p><b>补给</b>急救包、护甲、弹匣走过即拾取；一个弹匣装满手上那把枪的一整匣。</p>
             <p><b>联机</b>在「联机对战」里创建房间，把 4 位房间号告诉朋友，对方输入房间号加入。最多 4 人，没人的位置可以让 AI 补上，也可以空着；2v2 时 1、2 号位一队，3、4 号位一队。一场比赛最多 3 局，地图依次是小、中、大，先赢 2 局的一方获胜。各设备需要能上网（通过公共服务器互相找到对方，之后直接连接）。</p>

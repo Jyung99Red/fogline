@@ -9,6 +9,7 @@ const Bot = (() => {
             d: C().bots[difficulty] || C().bots.normal, targetId: 0, reactT: 0, lastSeen: null, heard: null, heardSeq: 0, sneakRoll: false,
             path: [], pathGoal: null, pathT: 0, goal: null, goalT: 0, strafe: 1, strafeT: 0, aimErr: 0, aimErrT: 0,
             stuckT: 0, sx: u.x, sz: u.z, nudgeT: 0, nudge: { x: 0, z: 0 }, mode: 'roam',
+            nadeT: w.rng.range(1, 4), aimsRoll: false,
             // The opening: search the home corner and ignore far-off noise until then.
             home: { x: u.x, z: u.z }, lootUntil: w.rng.range(w.mapCfg.ai.lootPhase[0], w.mapCfg.ai.lootPhase[1])
         };
@@ -16,7 +17,7 @@ const Bot = (() => {
 
     function think(w, u, dt) {
         const b = u.brain, D = b.d, rng = w.rng, map = w.map, wpn = u.weapons[u.cur], s = wpn.s;
-        const inp = { mx: 0, mz: 0, aim: u.aim, fire: false, reload: false, swap: false, interact: false, sneak: false };
+        const inp = { ...Sim.IDLE, aim: u.aim };
 
         // Whom to fight: the nearest enemy soldier in sight.
         let target = null, td = Infinity;
@@ -27,15 +28,15 @@ const Bot = (() => {
             if (d < td) { td = d; target = e; }
         }
         if (target) {
-            if (b.targetId !== target.id) { b.targetId = target.id; b.reactT = D.reaction * rng.range(0.8, 1.25); }
-            b.lastSeen = { x: target.x, z: target.z, t: w.time };
+            if (b.targetId !== target.id) { b.targetId = target.id; b.reactT = D.reaction * rng.range(0.8, 1.25); b.aimsRoll = rng.chance(D.aims); }
+            b.lastSeen = { x: target.x, z: target.z, vx: target.vx, vz: target.vz, t: w.time };
             b.heard = null;
         } else {
             b.targetId = 0;
             // What teammates see is known too.
             for (const e of w.units) {
                 if (e.kind !== 'soldier' || !e.alive || e.team === u.team) continue;
-                if (Perception.teamSees(w, u.team, e.id) && M.dist(u, e) < 35) b.lastSeen = { x: e.x, z: e.z, t: w.time };
+                if (Perception.teamSees(w, u.team, e.id) && M.dist(u, e) < 35) b.lastSeen = { x: e.x, z: e.z, vx: e.vx, vz: e.vz, t: w.time };
             }
         }
         b.reactT -= dt;
@@ -113,6 +114,9 @@ const Bot = (() => {
             const dir = follow(w, u, b, goal, dt); mvx = dir.x; mvz = dir.z;
             if (target && mode === 'zone') { /* keep running for the zone, but still shoot below */ }
         }
+        // A live frag close by: get away from it before anything else.
+        const frag = liveFrag(w, u);
+        if (frag) { const dx = u.x - frag.x, dz = u.z - frag.z, d = Math.hypot(dx, dz) || 1; mvx = dx / d; mvz = dz / d; b.nudgeT = 0; }
         // Unstick: if it meant to move and barely did, try a random step and a new path.
         b.stuckT += dt;
         if (b.stuckT > 0.8) {
@@ -143,7 +147,11 @@ const Bot = (() => {
             b.walkDir = b.walkDir === undefined ? Math.atan2(mvz, mvx) : b.walkDir + M.angleDiff(b.walkDir, Math.atan2(mvz, mvx)) * M.damp(4, dt);
             desired = b.walkDir + Math.sin(w.time * L.glanceRate * M.TAU / 2 + u.id) * L.glance;
         } else desired = u.aim + dt * 0.5;
-        const turn = target || (b.heard && w.time - b.heard.t < 1.5) ? D.turnRate : Math.min(D.turnRate, C().botLook.turn);
+        const nade = frag ? null : wantsThrow(w, u, b, target, td, lowHp);
+        if (nade) { inp.nade = nade.kind; inp.nadeD = nade.d; b.throwAt = nade; }
+        // The arm is up: look where the grenade is to go until it leaves the hand.
+        if (u.throwT > 0 && b.throwAt) desired = Math.atan2(b.throwAt.z - u.z, b.throwAt.x - u.x);
+        const turn = u.throwT > 0 ? D.turnRate * 1.5 : target || (b.heard && w.time - b.heard.t < 1.5) ? D.turnRate : Math.min(D.turnRate, C().botLook.turn);
         inp.aim = u.aim + M.clamp(M.angleDiff(u.aim, desired), -turn * dt, turn * dt);
 
         // When to pull the trigger.
@@ -152,7 +160,40 @@ const Bot = (() => {
             const tol = D.fireCone * M.DEG + Math.atan2(target.r, td) + Math.abs(b.aimErr);
             if (Math.abs(M.angleDiff(inp.aim, ang)) < tol && td < s.range * 0.97 && GameMap.clear(map, u.x, u.z, target.x, target.z, GameMap.shotBlock)) inp.fire = true;
         }
+        // Down the sights for a longer shot (a shotgun never needs it).
+        inp.ads = !!target && b.aimsRoll && s.pellets <= 1 && td > C().botRange[s.type] * 0.75 && b.reactT < 0.15 && !lowHp;
         return inp;
+    }
+
+    // A frag about to hurt it, if it could see or hear it land.
+    function liveFrag(w, u) {
+        const reach = C().nades.frag.blastRadius + 0.8;
+        for (const n of w.nades) {
+            if (n.kind !== 'frag' || (n.team === u.team && n.owner !== u.id)) continue;
+            const d = Math.hypot(n.x - u.x, n.z - u.z);
+            if (d < reach && GameMap.clear(w.map, u.x, u.z, n.x, n.z, GameMap.sightBlock)) return n;
+        }
+        return null;
+    }
+    // Whether to throw something now: a frag at an enemy behind a crate, or a
+    // little further on from where one was just lost from sight, or smoke between itself and the one it is losing to. Asked once in
+    // a while; the bot's difficulty decides how often it takes the chance.
+    function wantsThrow(w, u, b, target, td, lowHp) {
+        const N = C().nades, rng = w.rng;
+        if (u.throwT > 0 || w.time < b.nadeT || u.swapT > 0) return null;
+        const last = b.lastSeen;
+        let at = null, kind = '';
+        if (target && lowHp && u.nades.smoke > 0 && td > 4) { kind = 'smoke'; at = { x: M.lerp(u.x, target.x, 0.45), z: M.lerp(u.z, target.z, 0.45) }; }
+        else if (u.nades.frag > 0 && target && !GameMap.clear(w.map, u.x, u.z, target.x, target.z, GameMap.shotBlock)) { kind = 'frag'; at = target; }
+        else if (u.nades.frag > 0 && !target && last && w.time - last.t > 0.25 && w.time - last.t < 2) {
+            const on = { x: last.x + (last.vx || 0) * 0.8, z: last.z + (last.vz || 0) * 0.8 };
+            kind = 'frag'; at = GameMap.clear(w.map, u.x, u.z, on.x, on.z, GameMap.sightBlock) ? on : last;
+        }
+        if (!at) return null;
+        const d = Math.hypot(at.x - u.x, at.z - u.z), safeD = kind === 'frag' ? N.frag.blastRadius + 0.6 : N.min;
+        if (d < safeD || d > N.range || !GameMap.clear(w.map, u.x, u.z, at.x, at.z, GameMap.sightBlock)) return null;
+        b.nadeT = w.time + rng.range(4, 7);
+        return rng.chance(b.d.nades) ? { kind, d, x: at.x, z: at.z } : null;
     }
 
     // Shot by someone it could not see: look that way.

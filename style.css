@@ -99,7 +99,7 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 @keyframes fade-in { from { opacity: 0; transform: translateX(6px); } }
 
 .pane[data-dr=mode] { gap: 12px; }
-.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; counter-reset: mode; }
+.modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; counter-reset: mode; }
 .mode { position: relative; text-align: left; padding: 11px 16px 12px; display: grid; gap: 2px; align-content: start; }
 .mode::after { counter-increment: mode; content: '0' counter(mode); position: absolute; right: 14px; top: 9px; font: 700 12px var(--num); color: var(--dim); letter-spacing: 1px; }
 .mode b { font-size: 17px; letter-spacing: 1px; }
@@ -335,6 +335,15 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 .w-side { display: grid; justify-items: end; gap: 1px; padding-bottom: 2px; }
 #ammo-mags { font: 600 12px var(--num); color: var(--accent); white-space: nowrap; }
 #wpn-alt { font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+#wpn-nades { display: flex; gap: 12px; margin-top: 3px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+#wpn-nades b { font: 700 13px var(--num); color: var(--text); margin-left: 2px; }
+#wpn-nades .none { opacity: 0.4; }
+/* Looking through a scope (first person): a round window with its cross hairs. */
+#scope { position: absolute; inset: 0; background:
+    linear-gradient(#000, #000) 50% 50% / 1.5px min(88vh, 88vw) no-repeat,
+    linear-gradient(#000, #000) 50% 50% / min(88vh, 88vw) 1.5px no-repeat,
+    radial-gradient(circle, transparent min(42.5vh, 42.5vw), rgba(0, 0, 0, 0.75) min(43.6vh, 43.6vw), #000 min(44.5vh, 44.5vw)); }
+#scope::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: #ff3a30; box-shadow: 0 0 5px #ff3a30; }
 
 #prompt { --c: 6px; --edge: rgba(255, 210, 74, 0.5); --fill: rgba(10, 14, 18, 0.78); position: absolute; bottom: calc(120px + var(--safe-b)); left: 50%; transform: translateX(-50%); max-width: 80vw; padding: 5px 16px; font-size: 13.5px; color: #ffe8b0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #prompt:empty { display: none; }
@@ -405,7 +414,15 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 #btn-pick { --c: 8px; --edge: var(--gold); --fill: rgba(40, 28, 0, 0.82); left: 50%; transform: translateX(-50%); bottom: calc(66px + var(--safe-b)); width: auto; min-width: 120px; max-width: 46vw; height: 44px; padding: 0 20px; color: #ffe080; box-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
 #btn-fire { right: calc(116px + var(--safe-r)); bottom: calc(58px + var(--safe-b)); width: 84px; height: 84px; border-color: rgba(255, 90, 90, 0.75); color: #ffc0c0; background: radial-gradient(circle, rgba(90, 10, 10, 0.35) 55%, rgba(90, 10, 10, 0.65)); font-size: 15px; }
 #btn-fire.on { background: rgba(200, 30, 30, 0.6); color: #fff; }
-body:not(.fps) #btn-fire { display: none; }
+body:not(.fps) #btn-fire, body:not(.fps) #btn-ads { display: none; }
+/* Grenades: two smaller buttons above the reload one, each with how many are left. */
+.tbtn.nade { width: 52px; height: 52px; font-size: 12px; letter-spacing: 0; border-color: rgba(255, 178, 90, 0.6); }
+.tbtn.nade em { position: absolute; right: -3px; top: -5px; min-width: 19px; height: 19px; padding: 0 4px; border-radius: 10px; background: var(--accent); color: var(--ink); font: 800 12px/19px var(--num); text-align: center; }
+.tbtn.nade.none { opacity: 0.35; }
+.tbtn.nade.on, #btn-ads.on { background: rgba(255, 154, 42, 0.45); border-color: var(--accent); }
+#btn-frag { right: calc(26px + var(--safe-r)); bottom: calc(202px + var(--safe-b)); }
+#btn-smoke { right: calc(90px + var(--safe-r)); bottom: calc(230px + var(--safe-b)); }
+#btn-ads { right: calc(162px + var(--safe-r)); bottom: calc(160px + var(--safe-b)); }
 body.fps #stick-aim { display: none; }
 
 body.touch #status { left: calc(10px + var(--safe-l)); bottom: calc(8px + var(--safe-b)); width: 208px; }
@@ -417,6 +434,7 @@ body.touch .bar.armor { height: 5px; }
 body.touch #weapon { right: calc(10px + var(--safe-r)); bottom: calc(8px + var(--safe-b)); min-width: 196px; padding: 4px 12px 6px 14px; }
 body.touch #ammo-cur { font-size: 28px; }
 body.touch #ammo-max { font-size: 14px; }
+body.touch #wpn-nades { display: none; } /* the grenade buttons show how many are left */
 
 #rotate { display: none; }
 @media (orientation: portrait) and (pointer: coarse) {

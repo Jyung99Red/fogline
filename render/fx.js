@@ -1,6 +1,7 @@
 // Effects: voxel particles (blood, gibs, shells, sparks, dust, smoke),
 // floor decals, bullet tracers, muzzle flashes and their lights, noise
-// ripples and shock rings. Pools of instanced meshes, no per-shot objects.
+// ripples and shock rings; grenades in flight and clouds of smoke. Pools of
+// instanced meshes, no per-shot objects.
 const Fx = (() => {
     const C = () => gameConfig;
     let scene = null, map = null;
@@ -11,6 +12,9 @@ const Fx = (() => {
     let flashI = 0, rippleI = 0, shockI = 0;
     // Bullets drawn from a muzzle the camera sees (first person): id -> start offset.
     const tagged = new Map();
+    // Grenades on the ground or in the air: id -> { m, ring, spin }; smoke: id -> its puffs, drawn by one mesh.
+    const thrown = new Map(), clouds = new Map();
+    let nadeMat = null, puffs = null;
     const X = new THREE.Vector3(1, 0, 0), dir3 = new THREE.Vector3();
     const dummy = new THREE.Object3D(), col = new THREE.Color();
     const rnd = (a, b) => a + Math.random() * (b - a);
@@ -87,6 +91,11 @@ const Fx = (() => {
             const m = new THREE.Mesh(wg, ringMat()); m.visible = false; m.renderOrder = 4; scene.add(m);
             self.waves.push({ m, t: 1e9, r: 0 });
         }
+        nadeMat = VisShader.lambert({ vertexColors: true, emissive: 0x202020 });
+        // Smoke stays pale even where it stops your sight.
+        puffs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), VisShader.lambert({ color: 0xc9d0d8, transparent: true, opacity: 0.62, depthWrite: false }, 0.7), 360);
+        puffs.instanceMatrix.setUsage(THREE.DynamicDrawUsage); puffs.setColorAt(0, col.set(0xffffff)); puffs.count = 0; puffs.frustumCulled = false; puffs.renderOrder = 3;
+        scene.add(puffs);
         const sg = new THREE.RingGeometry(0.88, 1, 48); sg.rotateX(-Math.PI / 2);
         for (let i = 0; i < 6; i++) {
             const m = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
@@ -95,6 +104,8 @@ const Fx = (() => {
     }
     function reset(newMap) {
         map = newMap;
+        for (const v of thrown.values()) scene.remove(v.g);
+        thrown.clear(); clouds.clear(); puffs.count = 0;
         lit.list.length = 0; glow.list.length = 0;
         decals.next = 0; decals.count = 0; decals.mesh.count = 0; decals.grow.length = 0;
         for (const f of flashes) f.m.visible = false;
@@ -234,29 +245,34 @@ const Fx = (() => {
     const BLOOD = [0x6e0b0b, 0x8a1010, 0x520707, 0x7a1a0e];
     const GREEN = [0x6a8a1a, 0x8aa82a, 0x4e6a12];
     // noFlash: the shooter's own first-person view draws its flash itself.
-    // `scale`: how much larger than life the figures are drawn (the flash sits at their muzzle).
-    function shot(ev, visible, noFlash, scale = 1) {
-        const a = ev.aim, dx = Math.cos(a), dz = Math.sin(a), off = (0.42 + ev.len + (ev.suppressed ? 0.3 : 0.12)) * scale;
-        const mx = ev.x + dx * off, mz = ev.z + dz * off;
+    // `scale`: how much larger than life the figures are drawn; `at`: the muzzle as drawn
+    // (Vector3), where the flash goes, or null; `port`: brass flies out with the shot (not
+    // with a pump or a bolt, which throw it as they are worked: `brass`).
+    function shot(ev, visible, noFlash, scale = 1, at = null, port = true) {
+        const a = ev.aim, dx = Math.cos(a), dz = Math.sin(a), off = (0.42 + ev.len) * scale;
+        const mx = at ? at.x : ev.x + dx * off, mz = at ? at.z : ev.z + dz * off, my = at ? at.y : 1.15 * scale;
         if (!visible) return;
         const big = ev.sound === 'shotgun' || ev.sound === 'marksman';
         // The flash lights the surroundings in either view.
         if (!ev.suppressed) light(mx, 1.5, mz, 0xffb060, big ? 30 : 16, 9, 0.07);
         if (!ev.suppressed && !noFlash) {
             const f = flashes[flashI++ % flashes.length];
-            f.m.position.set(mx + dx * 0.2, 1.15 * scale, mz + dz * 0.2); f.m.rotation.y = -a;
+            f.m.position.set(mx + dx * 0.3, my, mz + dz * 0.3); f.m.rotation.y = -a;
             const w = rnd(0.45, 0.7) * (big ? 1.4 : 1);
             f.m.scale.set(rnd(0.8, 1.2) * (big ? 1.6 : 1), w, w);
             f.t = 0.05; f.m.visible = true;
-            for (let i = 0; i < (big ? 6 : 2); i++) emit(glow, { x: mx, y: 1.15, z: mz, vx: dx * rnd(8, 16) + rnd(-2, 2), vy: rnd(-1, 1.5), vz: dz * rnd(8, 16) + rnd(-2, 2), size: 0.05, life: rnd(0.06, 0.14), color: 0xffc070, grav: 0, drag: 6, streak: true });
+            for (let i = 0; i < (big ? 6 : 2); i++) emit(glow, { x: mx, y: my, z: mz, vx: dx * rnd(8, 16) + rnd(-2, 2), vy: rnd(-1, 1.5), vz: dz * rnd(8, 16) + rnd(-2, 2), size: 0.05, life: rnd(0.06, 0.14), color: 0xffc070, grav: 0, drag: 6, streak: true });
         } else if (!noFlash) {
-            emit(glow, { x: mx, y: 1.15, z: mz, vx: dx * 2, vy: 0.4, vz: dz * 2, size: 0.12, life: 0.08, color: 0x806040, grav: 0, drag: 4 });
+            emit(glow, { x: mx, y: my, z: mz, vx: dx * 2, vy: 0.4, vz: dz * 2, size: 0.12, life: 0.08, color: 0x806040, grav: 0, drag: 4 });
         }
-        // A spent case flies out to the right.
-        const rx = -dz, rz = dx, shell = ev.sound === 'shotgun';
+        if (port) brass(ev.x, ev.z, a, false);
+    }
+    // A spent case flies out to the right of someone at (x, z) facing `a`.
+    function brass(x, z, a, hull) {
+        const dx = Math.cos(a), dz = Math.sin(a), rx = -dz, rz = dx;
         emit(lit, {
-            x: ev.x + dx * 0.4 + rx * 0.2, y: 1.15, z: ev.z + dz * 0.4 + rz * 0.2, vx: rx * rnd(2, 3.5) - dx * rnd(0, 1), vy: rnd(2, 3.5), vz: rz * rnd(2, 3.5) - dz * rnd(0, 1),
-            size: shell ? 0.07 : 0.05, sx: 1.8, life: 2.5, color: shell ? 0xb02a20 : 0xd4a84a, grav: 18, bounce: 0.45, drag: 0.6
+            x: x + dx * 0.4 + rx * 0.2, y: 1.15, z: z + dz * 0.4 + rz * 0.2, vx: rx * rnd(2, 3.5) - dx * rnd(0, 1), vy: rnd(2, 3.5), vz: rz * rnd(2, 3.5) - dz * rnd(0, 1),
+            size: hull ? 0.07 : 0.05, sx: 1.8, life: 2.5, color: hull ? 0xb02a20 : 0xd4a84a, grav: 18, bounce: 0.45, drag: 0.6
         });
     }
     // A bullet (or claw) lands in flesh at (x, z) going along (dx, dz).
@@ -328,6 +344,10 @@ const Fx = (() => {
         }
         decal(x, z, 1.2, 0x15110c);
     }
+    // Straw and splinters from a practice dummy.
+    function chips(x, z, dx, dz) {
+        for (let i = 0; i < 6; i++) emit(lit, { x, y: rnd(0.9, 1.3), z, vx: dx * rnd(0, 3) + rnd(-2, 2), vy: rnd(1, 3), vz: dz * rnd(0, 3) + rnd(-2, 2), size: rnd(0.04, 0.09), sx: 2, life: rnd(0.6, 1.2), color: pick([0xd8b878, 0xb8925a, 0x8a6a42]), grav: 12, bounce: 0.2 });
+    }
     function dust(x, z, strength = 1) {
         for (let i = 0; i < 10 * strength; i++) {
             const a = Math.random() * 6.28, sp = rnd(1, 4) * strength;
@@ -337,7 +357,7 @@ const Fx = (() => {
     function sparkle(x, z, color) {
         for (let i = 0; i < 10; i++) emit(glow, { x: x + rnd(-0.3, 0.3), y: rnd(0.3, 0.8), z: z + rnd(-0.3, 0.3), vx: rnd(-0.6, 0.6), vy: rnd(1.5, 3.5), vz: rnd(-0.6, 0.6), size: 0.06, life: rnd(0.4, 0.8), color, grav: 0, drag: 1.5 });
     }
-    const RIPPLE = { step: [0xffa040, 0.95, 1.0], shot: [0xff3b3b, 2.6, 0.9], shotQuiet: [0xff8a8a, 1.2, 0.7], zstep: [0x9cff6a, 0.9, 0.9], groan: [0x7cff4a, 1.7, 1.3], blast: [0xff9a40, 3, 0.8] };
+    const RIPPLE = { step: [0xffa040, 0.95, 1.0], shot: [0xff3b3b, 2.6, 0.9], shotQuiet: [0xff8a8a, 1.2, 0.7], zstep: [0x9cff6a, 0.9, 0.9], groan: [0x7cff4a, 1.7, 1.3], blast: [0xff9a40, 3, 0.8], pop: [0xc8d4e0, 1.6, 0.9] };
     function ripple(x, z, kind) {
         const [color, size, life] = RIPPLE[kind] || RIPPLE.step;
         const r = ripples[rippleI++ % ripples.length];
@@ -355,8 +375,76 @@ const Fx = (() => {
     }
     const pa = new THREE.Vector3(), pb = new THREE.Vector3();
 
-    // Per frame. `simDt` is time the effects advance (slowed in a hitstop).
-    function update(world, alpha, dt, simDt, localTeam) {
+    // ---- grenades and smoke ----
+    // canSee(x, z): whether the local team sees that spot; `big`: how much larger they are drawn.
+    function grenades(world, alpha, dt, team, canSee, big) {
+        const N = C().nades, live = new Set();
+        for (const n of world.nades) {
+            live.add(n.id);
+            let v = thrown.get(n.id);
+            if (!v) {
+                const g = new THREE.Group(), m = Guns.grenade(n.kind, nadeMat);
+                g.add(m); scene.add(g);
+                thrown.set(n.id, v = { g, m, ring: null, blip: 0 });
+                if (n.kind === 'frag') {
+                    v.ring = new THREE.Mesh(shocks[0].m.geometry, new THREE.MeshBasicMaterial({ color: 0xff4030, transparent: true, depthWrite: false, toneMapped: false }));
+                    scene.add(v.ring); v.ring.renderOrder = 4;
+                }
+            }
+            const x = M.lerp(n.px, n.x, alpha), z = M.lerp(n.pz, n.z, alpha), y = M.lerp(n.py, n.y, alpha), sp = Math.hypot(n.vx, n.vz, n.vy);
+            const show = n.team === team || canSee(x, z);
+            v.g.visible = show;
+            v.g.position.set(x, y + 0.05, z); v.g.scale.setScalar(big);
+            v.m.rotation.x += sp * dt * 2.2; v.m.rotation.z += sp * dt * 1.3;
+            if (v.ring) {
+                // How far it will reach, blinking faster as the fuse runs down.
+                v.blip += dt * (2.5 + 9 * (1 - M.clamp(n.t / N.frag.fuse, 0, 1)));
+                v.ring.visible = show;
+                v.ring.position.set(x, 0.055, z); v.ring.scale.set(N.frag.blastRadius, 1, N.frag.blastRadius);
+                v.ring.material.opacity = 0.12 + 0.4 * (0.5 + 0.5 * Math.cos(v.blip * 6.28));
+            }
+        }
+        for (const [id, v] of thrown) if (!live.has(id)) { scene.remove(v.g); if (v.ring) { scene.remove(v.ring); v.ring.material.dispose(); } thrown.delete(id); }
+    }
+    // A cloud: puffs over its disc that spread from the can, roll slowly and thin out at the end.
+    function cloud(s) {
+        const R = C().nades.smoke.radius, list = [], rows = [[1, 0], [6, 0.38], [11, 0.76]];
+        for (const [n, r] of rows) for (let i = 0; i < n; i++) {
+            const a = (i / n) * 6.28 + r * 5 + rnd(-0.15, 0.15), d = r * R;
+            // Puffs do not pass through a wall.
+            const reach = GameMap.raycast(map, s.x, s.z, Math.cos(a), Math.sin(a), d + 0.3, GameMap.sightBlock);
+            if (reach < d * 0.6) continue;
+            list.push({ x: Math.cos(a) * Math.min(d, reach), z: Math.sin(a) * Math.min(d, reach), y: rnd(0.75, 1.5), r: rnd(1.0, 1.4) * (R / 3.4), w: rnd(-0.25, 0.25), t: rnd(0, 6), c: rnd(0.8, 1) });
+        }
+        return list;
+    }
+    function smoke(world, dt) {
+        const N = C().nades.smoke;
+        let k = 0;
+        for (const id of clouds.keys()) if (!world.smokes.some(s => s.id === id)) clouds.delete(id);
+        for (const s of world.smokes) {
+            let list = clouds.get(s.id);
+            if (!list) clouds.set(s.id, list = cloud(s));
+            const f = Perception.smokeRadius(s) / N.radius;
+            for (const p of list) {
+                if (k >= 360) break;
+                p.t += dt;
+                const g = p.r * (0.25 + 0.75 * f) * (1 + 0.05 * Math.sin(p.t * 1.3));
+                dummy.position.set(s.x + p.x * f, p.y * (0.4 + 0.6 * f) + 0.08 * Math.sin(p.t), s.z + p.z * f);
+                dummy.rotation.set(p.t * p.w, p.t * p.w * 1.7, 0); dummy.scale.set(g, g * 0.85, g);
+                dummy.updateMatrix(); puffs.setMatrixAt(k, dummy.matrix); puffs.setColorAt(k, col.setScalar(p.c)); k++;
+            }
+        }
+        puffs.count = k; puffs.instanceMatrix.needsUpdate = true; if (puffs.instanceColor) puffs.instanceColor.needsUpdate = true;
+    }
+
+    // Per frame. `simDt` is time the effects advance (slowed in a hitstop); view: { canSee(x, z),
+    // scale (of figures and grenades), fps }.
+    function update(world, alpha, dt, simDt, localTeam, view) {
+        grenades(world, alpha, simDt, localTeam, view.canSee, view.fps ? 1.2 : view.scale * 2);
+        // First person stands in it: thicker.
+        puffs.material.opacity = view.fps ? 0.9 : 0.62;
+        smoke(world, simDt);
         stepPool(lit, simDt, false);
         stepPool(glow, simDt, true);
         for (let i = decals.grow.length - 1; i >= 0; i--) {
@@ -424,5 +512,5 @@ const Fx = (() => {
         }
     }
 
-    return { init, reset, update, selfRing, shot, blood, armorSpark, impact, gib, bodyPool, explosion, emerge, dust, sparkle, ripple, decal, light, tagBullets, BLOOD, GREEN };
+    return { init, reset, update, selfRing, shot, brass, blood, armorSpark, impact, gib, chips, bodyPool, explosion, emerge, dust, sparkle, ripple, decal, light, tagBullets, BLOOD, GREEN };
 })();

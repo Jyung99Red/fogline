@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script type="module">
+    import * as three from '../../vendor/three/three.module.min.js';
+    window.THREE = three;
+    for (const s of ['procgen', 'finishes', 'guns', 'attachments', 'bake']) await new Promise((ok, no) => {
+        const e = document.createElement('script'); e.src = `./${s}.js`; e.onload = ok; e.onerror = no; document.head.append(e);
+    });
+    window.READY = true;
+</script>

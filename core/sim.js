@@ -6,25 +6,27 @@
 // No DOM, no three.js.
 const Sim = (() => {
     const C = () => gameConfig;
-    const IDLE = { mx: 0, mz: 0, aim: null, fire: false, reload: false, swap: false, interact: false, sneak: false };
+    // A step's input: move, aim, held keys (fire, sneak, ads: aiming down the sights), presses (reload, swap,
+    // interact, look: inspect the gun, nade: 'frag' | 'smoke' to throw, nadeD metres out).
+    const IDLE = { mx: 0, mz: 0, aim: null, fire: false, sneak: false, ads: false, reload: false, swap: false, interact: false, look: false, nade: '', nadeD: 0 };
 
-    // opts: { mode: 'ffa' | 'duo' | 'zombie', map: a key of gameConfig.maps
+    // opts: { mode: 'ffa' | 'duo' | 'zombie' | 'range', map: a key of gameConfig.maps
     // (medium if none), difficulty, seed, loadout } and, for a match set up by
     // slots (online): players: four { kind: 'human' | 'ai' | 'empty', name,
     // pistol: attachments } and localSlot, the slot this machine plays.
     // The same opts and seed build the same world on every machine.
     function create(opts) {
-        const mapId = C().maps[opts.map] ? opts.map : 'medium', mapCfg = C().maps[mapId];
+        const mapId = opts.mode === 'range' ? C().range.map : C().maps[opts.map] ? opts.map : 'medium', mapCfg = C().maps[mapId];
         const map = GameMap.build(mapCfg.quadrant);
         const seed = opts.seed ?? ((Math.random() * 4294967296) >>> 0);
         const w = {
             opts, mode: opts.mode, mapId, mapCfg, map, seed, rng: M.rng(seed), time: 0, tick: 0,
-            units: [], byId: new Map(), bullets: [], pickups: [], events: [], noises: [],
-            nextId: 1, over: false, result: null, zone: null, waves: null, flow: null, localId: 0,
+            units: [], byId: new Map(), bullets: [], pickups: [], nades: [], smokes: [], events: [], noises: [],
+            nextId: 1, over: false, result: null, zone: null, waves: null, range: null, flow: null, localId: 0,
             // Counts changes to the pick-ups on the floor (a host resends them when it moves).
             pickupRev: 0
         };
-        if (opts.mode === 'zombie') setupZombie(w); else if (opts.players) setupSlots(w); else setupPvp(w);
+        if (opts.mode === 'zombie') setupZombie(w); else if (opts.mode === 'range') Range.setup(w); else if (opts.players) setupSlots(w); else setupPvp(w);
         return w;
     }
     const unit = (w, id) => w.byId.get(id);
@@ -38,7 +40,11 @@ const Sim = (() => {
             aim: Math.atan2(c.z - o.z, c.x - o.x), pa: 0, hp: U.hp, maxHp: U.hp, armor: 0, alive: true,
             // Slot 0 the primary (may be empty), slot 1 the pistol. `ammo` is the reserve by type.
             weapons: [o.primary || null, o.sidearm || Weapons.make('pistol')], cur: o.primary ? 0 : 1, swapT: 0, heal: 0,
-            mags: o.mags || 0,
+            mags: o.mags || 0, nades: o.nades || Nades.kit(''),
+            // Aiming down the sights (0..1); a throw under way; looking the gun over (seconds in, seconds left of coming back).
+            ads: 0, throwT: 0, throwKind: 'frag', throwD: 0, lookT: 0, lookOut: 0,
+            // Seconds a reload pressed too early is still wanted, and since the gun ran dry.
+            wantReload: 0, dryT: 0,
             stepAcc: 0, speedNow: 0, sneaking: false, inBush: false, revealT: 0, firing: false,
             stats: { kills: 0, damage: 0 }, lastHitBy: 0, lastHitT: -99, place: 0, seen: new Set(), brain: null,
             slot: o.slot ?? -1
@@ -72,7 +78,7 @@ const Sim = (() => {
         for (let i = 0; i < 4; i++) {
             const p = spawns[corners[i]], isBot = i > 0;
             addSoldier(w, {
-                team: teams[i], x: p.x, z: p.z, isBot, name: isBot ? names[i] : '你', mags: C().ammo.start.pvp,
+                team: teams[i], x: p.x, z: p.z, isBot, name: isBot ? names[i] : '你', mags: C().ammo.start.pvp, nades: Nades.kit('pvp'),
                 primary: !armed ? null : isBot ? botWeapon(w) : Weapons.make(lo.primary, lo.mods[lo.primary]),
                 sidearm: Weapons.make('pistol', isBot ? botMods(w) : lo.mods.pistol)
             });
@@ -93,7 +99,7 @@ const Sim = (() => {
             const at = spawns[corners[slot]], isBot = p.kind !== 'human';
             addSoldier(w, {
                 slot, team: w.mode === 'duo' ? (slot < 2 ? 0 : 1) : slot, x: at.x, z: at.z, isBot,
-                name: isBot ? names[slot] : String(p.name || `玩家${slot + 1}`).slice(0, 12), mags: C().ammo.start.pvp,
+                name: isBot ? names[slot] : String(p.name || `玩家${slot + 1}`).slice(0, 12), mags: C().ammo.start.pvp, nades: Nades.kit('pvp'),
                 primary: armed ? botWeapon(w) : null,
                 sidearm: Weapons.make('pistol', isBot ? botMods(w) : Weapons.cleanMods(p.pistol))
             });
@@ -115,7 +121,7 @@ const Sim = (() => {
     function setupZombie(w) {
         const c = w.map.center, lo = loadout(w);
         const u = addSoldier(w, {
-            team: 0, x: c.x, z: c.z + 1.5, isBot: false, name: '你', mags: C().ammo.start.zombie,
+            team: 0, x: c.x, z: c.z + 1.5, isBot: false, name: '你', mags: C().ammo.start.zombie, nades: Nades.kit('zombie'),
             primary: C().startWithPrimary.zombie ? Weapons.make(lo.primary, lo.mods[lo.primary]) : null,
             sidearm: Weapons.make('pistol', lo.mods.pistol)
         });
@@ -213,15 +219,15 @@ const Sim = (() => {
         removePickup(w, p);
         if (p.kind === 'weapon') {
             const old = u.weapons[0], gun = p.weapon;
-            u.weapons[u.cur].reloadT = 0;
-            u.weapons[0] = gun; u.cur = 0; u.swapT = C().unit.swapTime;
+            Weapons.stop(u.weapons[u.cur]);
+            u.weapons[0] = gun; u.cur = 0; u.swapT = gun.s.draw;
             if (old) addPickup(w, { kind: 'weapon', weapon: old, x: u.x, z: u.z });
             // The first hand to pick a gun up also gets some rounds for it.
             if (!gun.bonusTaken && !gun.s.free) {
                 gun.bonusTaken = true;
                 u.mags = Math.min(C().ammo.max, u.mags + C().ammo.withWeapon);
             }
-            w.events.push({ t: 'swap', id: u.id, time: C().unit.swapTime });
+            w.events.push({ t: 'swap', id: u.id, time: u.swapT });
         } else {
             // An attachment goes on the gun in hand. The same one again raises its level;
             // a different one replaces it, and the old one drops at its level.
@@ -247,10 +253,12 @@ const Sim = (() => {
         for (let i = 0; i < w.units.length; i++) {
             const u = w.units[i];
             if (!u.alive) continue;
-            if (u.kind === 'soldier') stepSoldier(w, u, u.isBot ? Bot.think(w, u, dt) : inputs[u.id] || IDLE, dt);
+            if (u.kind === 'soldier') stepSoldier(w, u, u.dummy ? Range.move(w, u, dt) : u.isBot ? Bot.think(w, u, dt) : inputs[u.id] || IDLE, dt);
             else Zombies.step(w, u, dt);
         }
         stepBullets(w, dt);
+        Nades.step(w, dt);
+        if (w.range) Range.step(w, dt);
         separate(w);
         // Dead zombies leave the world; their bodies are the views' business.
         if (w.waves) {
@@ -282,38 +290,36 @@ const Sim = (() => {
             else w.events.push({ t: 'quietStep', id: u.id, x: u.x, z: u.z });
         }
 
-        // Weapon.
-        const wpn = u.weapons[u.cur], s = wpn.s;
+        stepWeapon(w, u, inp, dt);
+        if (inp.interact) interact(w, u);
+        autoPickup(w, u);
+    }
+
+    // The gun in hand: its clocks, the reload, the trigger, swapping, throwing, looking it over.
+    function stepWeapon(w, u, inp, dt) {
+        const wpn = u.weapons[u.cur], s = wpn.s, other = u.weapons[1 - u.cur];
         wpn.cd = Math.max(0, wpn.cd - dt);
-        u.swapT = Math.max(0, u.swapT - dt);
+        wpn.tailT = Math.max(0, wpn.tailT - dt);
+        wpn.cycT = Math.max(0, wpn.cycT - dt);
         wpn.bloom = Math.max(0, wpn.bloom - s.bloomRecover * dt);
-        if (wpn.reloadT > 0) {
-            wpn.reloadT -= dt;
-            if (wpn.reloadT <= 0) {
-                if (s.shell) {
-                    // Shell by shell: after getting ready, each step loads one, while there are shells and room.
-                    if (wpn.reloadStage === 'shell' && Weapons.reserve(u, wpn) > 0) {
-                        wpn.ammo++; Weapons.spend(u, wpn, 1);
-                        w.events.push({ t: 'shell', id: u.id });
-                    }
-                    if (wpn.ammo < s.mag && Weapons.reserve(u, wpn) > 0) { wpn.reloadT = s.reload; wpn.reloadStage = 'shell'; }
-                    else { wpn.reloadT = 0; w.events.push({ t: 'reloaded', id: u.id }); }
-                } else {
-                    // Load what the reserve allows.
-                    const take = Math.min(s.mag - wpn.ammo, Weapons.reserve(u, wpn));
-                    wpn.reloadT = 0; wpn.ammo += take; Weapons.spend(u, wpn, take);
-                    w.events.push({ t: 'reloaded', id: u.id });
-                }
-            }
-        }
-        const other = u.weapons[1 - u.cur];
-        if (inp.swap && other) swapTo(w, u, 1 - u.cur);
-        else {
-            if (inp.reload && wpn.reloadT <= 0 && wpn.ammo < s.mag && Weapons.reserve(u, wpn) > 0) startReload(w, u, wpn);
-            u.firing = false;
+        u.swapT = Math.max(0, u.swapT - dt);
+        u.firing = false;
+        Nades.stepArm(w, u, dt);
+        if (wpn.reloadT > 0) stepReload(w, u, wpn, dt);
+
+        // A press of reload is remembered for a moment, until the hands are free for it.
+        u.wantReload = inp.reload ? C().reloadBuffer : Math.max(0, u.wantReload - dt);
+        const free = u.swapT <= 0 && u.throwT <= 0 && wpn.reloadT <= 0, room = wpn.ammo < s.mag && Weapons.reserve(u, wpn) > 0;
+        // An empty gun reloads by itself shortly after its last shot.
+        u.dryT = free && wpn.ammo <= 0 && room ? u.dryT + dt : 0;
+
+        if (inp.nade && Nades.start(w, u, inp.nade, inp.nadeD)) { u.wantReload = 0; return stepLook(u, false, dt); }
+        if (inp.swap && other && u.throwT <= 0) { swapTo(w, u, 1 - u.cur); return stepLook(u, false, dt); }
+        if (free && wpn.cycT <= 0 && room && (u.wantReload > 0 || (C().autoReload > 0 && u.dryT >= C().autoReload))) startReload(w, u, wpn);
+        if (inp.fire && u.throwT <= 0) {
             // A shell-by-shell reload stops when you fire with a shell in.
-            if (inp.fire && s.shell && wpn.reloadT > 0 && wpn.ammo > 0) { wpn.reloadT = 0; w.events.push({ t: 'reloaded', id: u.id, cut: true }); }
-            if (inp.fire && u.swapT <= 0 && wpn.reloadT <= 0 && wpn.cd <= 0) {
+            if (s.shell && wpn.reloadT > 0 && wpn.ammo > 0) { Weapons.stop(wpn); w.events.push({ t: 'reloaded', id: u.id, cut: true }); }
+            if (u.swapT <= 0 && wpn.reloadT <= 0 && wpn.cd <= 0) {
                 if (wpn.ammo > 0) fire(w, u, wpn);
                 else if (Weapons.reserve(u, wpn) > 0) { startReload(w, u, wpn); w.events.push({ t: 'empty', id: u.id }); }
                 else {
@@ -324,8 +330,40 @@ const Sim = (() => {
                 }
             }
         }
-        if (inp.interact) interact(w, u);
-        autoPickup(w, u);
+        const busy = inp.fire || inp.ads || u.swapT > 0 || u.throwT > 0 || wpn.reloadT > 0 || wpn.cycT > 0;
+        stepLook(u, inp.look && !busy, dt, busy);
+    }
+    // Looking the gun over, only for show: begun by `start`, ended by anything the hands are needed for.
+    function stepLook(u, start, dt, busy = true) {
+        const I = C().inspect;
+        u.lookOut = Math.max(0, u.lookOut - dt);
+        if (u.lookOut <= 0 && u.lookCut) { u.lookT = 0; u.lookCut = false; }
+        if (u.lookT > 0 && !u.lookCut) {
+            u.lookT += dt;
+            if (busy || start) { u.lookOut = I.cancel; u.lookCut = true; } else if (u.lookT >= I.dur) u.lookT = 0;
+        } else if (start && u.lookT <= 0) u.lookT = dt;
+    }
+    function stepReload(w, u, wpn, dt) {
+        const s = wpn.s;
+        wpn.reloadT -= dt;
+        if (!s.shell) {
+            // The rounds count from the moment the new magazine is home: what the reserve allows.
+            const mk = s.marks[wpn.reloadKind];
+            if (!wpn.loaded && wpn.reloadDur - wpn.reloadT >= mk.magIn * wpn.reloadDur - 1e-6) {
+                const take = Math.min(s.mag - wpn.ammo, Weapons.reserve(u, wpn));
+                wpn.loaded = true; wpn.ammo += take; Weapons.spend(u, wpn, take);
+            }
+            if (wpn.reloadT <= 0) { Weapons.stop(wpn); w.events.push({ t: 'reloaded', id: u.id }); }
+            return;
+        }
+        if (wpn.reloadT > 0) return;
+        // Shell by shell: after getting ready, each step loads one, while there are shells and room.
+        if (wpn.reloadStage === 'shell' && Weapons.reserve(u, wpn) > 0) {
+            wpn.ammo++; Weapons.spend(u, wpn, 1);
+            w.events.push({ t: 'shell', id: u.id });
+        }
+        if (wpn.ammo < s.mag && Weapons.reserve(u, wpn) > 0) { wpn.reloadT = wpn.reloadDur = s.reload; wpn.reloadStage = 'shell'; }
+        else { Weapons.stop(wpn); wpn.tailT = s.tail; w.events.push({ t: 'reloaded', id: u.id }); }
     }
 
     // Movement and aim alone: how far the stick is pushed sets the speed; the
@@ -334,7 +372,10 @@ const Sim = (() => {
     function moveSoldier(w, u, inp, dt) {
         const U = C().unit;
         const mx = inp.mx || 0, mz = inp.mz || 0, ml = Math.min(1, Math.hypot(mx, mz)), moving = ml > STICK_DEAD;
-        const speed = moving ? moveSpeed(ml, inp.sneak) : 0, sneak = moving && speed <= U.sneakSpeed * 1.05;
+        // Aiming down the sights, unless the hands are busy, slows the walk.
+        const g = u.weapons[u.cur], s = g.s, aiming = inp.ads && u.swapT <= 0 && u.throwT <= 0 && g.reloadT <= 0;
+        u.ads = M.clamp(u.ads + (aiming ? dt : -dt) / s.aimTime, 0, 1);
+        const speed = moving ? moveSpeed(ml, inp.sneak) * M.lerp(1, C().ads.speed, u.ads) : 0, sneak = moving && speed <= U.sneakSpeed * 1.05;
         const len = Math.hypot(mx, mz) || 1;
         const tvx = moving ? (mx / len) * speed : 0, tvz = moving ? (mz / len) * speed : 0;
         const ax = tvx - u.vx, az = tvz - u.vz, al = Math.hypot(ax, az), maxA = U.accel * dt;
@@ -361,27 +402,31 @@ const Sim = (() => {
     }
 
     function swapTo(w, u, slot) {
-        u.weapons[u.cur].reloadT = 0;
-        u.cur = slot; u.swapT = C().unit.swapTime;
-        w.events.push({ t: 'swap', id: u.id, time: C().unit.swapTime });
+        Weapons.stop(u.weapons[u.cur]);
+        u.cur = slot; u.swapT = u.weapons[slot].s.draw; u.wantReload = 0;
+        w.events.push({ t: 'swap', id: u.id, time: u.swapT });
     }
     function startReload(w, u, wpn) {
         const s = wpn.s;
+        Weapons.stop(wpn);
+        u.wantReload = 0;
+        wpn.reloadKind = wpn.ammo > 0 ? 'tac' : 'empty';
         if (s.shell) {
-            wpn.reloadT = s.reloadStart; wpn.reloadStage = 'start';
+            wpn.reloadT = wpn.reloadDur = s.reloadStart; wpn.reloadStage = 'start';
             const shells = Math.min(s.mag - wpn.ammo, Weapons.reserve(u, wpn));
-            w.events.push({ t: 'reload', id: u.id, shell: true, time: s.reloadStart + shells * s.reload });
+            w.events.push({ t: 'reload', id: u.id, shell: true, kind: wpn.reloadKind, time: s.reloadStart + shells * s.reload });
         } else {
-            wpn.reloadT = s.reload;
-            w.events.push({ t: 'reload', id: u.id, time: s.reload });
+            wpn.reloadT = wpn.reloadDur = s.reload * (wpn.reloadKind === 'empty' ? s.emptyK : 1);
+            w.events.push({ t: 'reload', id: u.id, kind: wpn.reloadKind, time: wpn.reloadT });
         }
     }
 
     function fire(w, u, wpn) {
-        const s = wpn.s, rng = w.rng, U = C().unit;
-        wpn.ammo--; wpn.cd = s.interval; u.firing = true;
-        const moving = Math.min(1, u.speedNow / U.runSpeed);
-        const spread = s.spread + s.moveSpread * moving + wpn.bloom;
+        const s = wpn.s, rng = w.rng;
+        const spread = Weapons.spread(u, wpn);
+        wpn.ammo--; wpn.cd = s.interval; wpn.tailT = 0; u.firing = true;
+        // The pump or bolt is worked after each shot; a bolt that an empty reload opens anyway waits for it.
+        wpn.cycT = wpn.ammo <= 0 && s.marks && s.marks.empty.boltOpen !== undefined ? 0 : s.cycle;
         const dmg = s.dmg, first = w.nextId, pellets = [];
         for (let i = 0; i < s.pellets; i++) {
             const a = s.pellets > 1
@@ -488,6 +533,7 @@ const Sim = (() => {
             t: 'death', id: t.id, killer: o.srcId, x: t.x, z: t.z, dx: o.dir ? o.dir.x : 0, dz: o.dir ? o.dir.z : 0,
             kind: t.kind, ztype: t.ztype, weapon: o.weapon, how: o.kind, overkill: -t.hp
         });
+        if (t.dummy) return;
         if (t.kind === 'soldier') {
             // Placement: how many sides were still standing, counting this one's.
             const teams = new Set();
@@ -501,16 +547,17 @@ const Sim = (() => {
         } else Zombies.onDeath(w, t, o);
     }
 
-    function explode(w, x, z, radius, dmg, knock, srcId) {
-        w.events.push({ t: 'explosion', x, z, radius });
+    // o, for a grenade: { weapon, team (spared, but for the thrower), self (the thrower's share of the damage), nid (its id) }
+    function explode(w, x, z, radius, dmg, knock, srcId, o = {}) {
+        w.events.push({ t: 'explosion', x, z, radius, nid: o.nid });
         Perception.noise(w, null, 'blast', 30, { x, z });
         for (const u of [...w.units]) {
-            if (!u.alive) continue;
+            if (!u.alive || (o.team !== undefined && u.team === o.team && u.id !== srcId)) continue;
             const d = Math.hypot(u.x - x, u.z - z);
             if (d > radius + u.r || !GameMap.clear(w.map, x, z, u.x, u.z, GameMap.shotBlock)) continue;
             const f = 1 - M.clamp((d - u.r) / radius, 0, 1) * 0.6;
             const dir = d > 0.01 ? { x: (u.x - x) / d, z: (u.z - z) / d } : { x: 1, z: 0 };
-            damage(w, u, dmg * f, { srcId, dir, knock: knock * f, kind: 'blast', weapon: 'blast', x: u.x, z: u.z });
+            damage(w, u, dmg * f * (o.self !== undefined && u.id === srcId ? o.self : 1), { srcId, dir, knock: knock * f, kind: 'blast', weapon: o.weapon || 'blast', x: u.x, z: u.z });
         }
     }
 
@@ -538,6 +585,7 @@ const Sim = (() => {
 
     function checkEnd(w) {
         if (w.over) return;
+        if (w.range) return; // the range never ends by itself
         const me = local(w);
         if (w.mode === 'zombie') {
             if (!me.alive) finish(w, { win: false, wave: w.waves.n, kills: me.stats.kills, score: w.waves.score, time: w.time });
@@ -561,5 +609,5 @@ const Sim = (() => {
 
     const round = (v, d) => { const k = 10 ** d; return Math.round(v * k) / k; };
 
-    return { create, step, unit, local, damage, explode, addPickup, randomLoot, ammoBox, nearestInteract, pickupLabel, moveSpeed, stepLoudness, moveSoldier, botify, IDLE };
+    return { create, step, unit, local, addSoldier, loadout, damage, explode, addPickup, randomLoot, ammoBox, nearestInteract, pickupLabel, removePickup, moveSpeed, stepLoudness, moveSoldier, botify, IDLE };
 })();

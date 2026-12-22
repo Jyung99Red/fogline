@@ -1,8 +1,9 @@
 // Blocky figures for soldiers and zombies, their animation, their bodies
 // after death, health bars and laser sights. Every figure is built facing
 // +x (its right side is +z); a soldier's legs turn to where it walks and
-// its torso to where it aims. A soldier's arms and gun follow a WeaponAnim
-// pose, the same motion the first-person view model uses.
+// its torso to where it aims. A soldier's gun, magazine and both arms follow
+// a WeaponAnim pose through a GunRig, the same motion the first-person view
+// model uses, driven by what Weapons.action says the hands are doing.
 const Figures = (() => {
     const C = () => gameConfig;
     const geoCache = new Map();
@@ -19,37 +20,13 @@ const Figures = (() => {
         return m;
     }
 
-    // A gun along +x, grip at the origin; attachments show on it. Children
-    // named 'mag' (drops on reload) and 'muzzle' (where the flash goes).
-    // opts.plain: ordinary materials (for the first-person view model).
-    function gunModel(type, mods = {}, opts = {}) {
-        const mat = c => (opts.plain ? new THREE.MeshLambertMaterial({ color: c }) : VisShader.lambert({ color: c }));
-        const g = new THREE.Group(), body = opts.mat || mat(0x2b2f36), light = mat(0x505763), dark = mat(0x1c1f24);
-        const L = C().weapons[type].len;
-        const add = (w, h, d, m, x, y, z, name) => { const b = box(w, h, d, m, x, y, z); if (name) b.name = name; g.add(b); return b; };
-        add(L, 0.11, 0.08, body, L / 2, 0.02, 0);
-        add(0.07, 0.15, 0.06, dark, 0.06, -0.08, 0);
-        if (type === 'smg' || type === 'rifle') add(0.08, mods.mag === 'extended' ? 0.26 : 0.18, 0.06, light, L * 0.45, -0.12, 0, 'mag');
-        else if (type === 'marksman') add(0.09, mods.mag === 'extended' ? 0.17 : 0.12, 0.06, light, L * 0.38, -0.09, 0, 'mag');
-        else if (type === 'pistol') add(0.05, mods.mag === 'extended' ? 0.14 : 0.08, 0.05, light, 0.06, -0.17, 0, 'mag');
-        if (type === 'rifle' || type === 'marksman') add(0.22, 0.1, 0.07, body, -0.1, 0.0, 0);
-        if (type === 'shotgun') { add(L * 0.4, 0.07, 0.1, light, L * 0.62, -0.06, 0, 'mag'); add(0.2, 0.12, 0.08, body, -0.08, 0.0, 0); }
-        if (type === 'marksman' || mods.optic === 'scope') add(0.3, 0.08, 0.08, dark, L * 0.45, 0.12, 0);
-        if (mods.optic === 'laser') add(0.12, 0.05, 0.05, opts.plain ? new THREE.MeshLambertMaterial({ color: 0xff3030, emissive: 0x801010 }) : VisShader.lambert({ color: 0xff3030, emissive: 0x801010 }), L * 0.6, -0.06, 0.06);
-        let end = L;
-        if (mods.muzzle === 'suppressor') { add(0.26, 0.09, 0.09, dark, L + 0.12, 0.02, 0); end = L + 0.26; }
-        if (mods.muzzle === 'compensator') { add(0.1, 0.12, 0.1, light, L + 0.04, 0.02, 0); end = L + 0.09; }
-        const muzzle = new THREE.Object3D(); muzzle.name = 'muzzle'; muzzle.position.set(end, 0.02, 0); g.add(muzzle);
-        return g;
-    }
-
     function soldier(u) {
         const team = new THREE.Color(C().teamColors[u.team] ?? 0x888888);
         const mats = [
             VisShader.lambert({ color: team }), VisShader.lambert({ color: team.clone().multiplyScalar(0.5) }),
-            VisShader.lambert({ color: 0xe0b48a }), VisShader.lambert({ color: 0x24262b }), VisShader.lambert({ color: 0x2b2f36 })
+            VisShader.lambert({ color: 0xe0b48a }), VisShader.lambert({ color: 0x24262b }), VisShader.lambert({ vertexColors: true, color: new THREE.Color().setScalar(C().figure.gunBright) }), VisShader.lambert({ color: 0x3a3d44 })
         ];
-        const [mTeam, mDark, mSkin, mBoot, mGun] = mats;
+        const [mTeam, mDark, mSkin, mBoot, mGun, mGlove] = mats;
         const g = new THREE.Group(), legs = new THREE.Group(), torso = new THREE.Group();
         torso.rotation.order = 'YXZ'; // lean in the figure's own frame, then turn
         g.add(legs); g.add(torso);
@@ -63,17 +40,28 @@ const Figures = (() => {
         head.add(box(0.4, 0.14, 0.4, mDark, -0.02, 0.18, 0));
         head.add(box(0.06, 0.08, 0.26, mBoot, 0.17, 0.02, 0));
         torso.add(head);
-        const arms = new THREE.Group(); arms.position.set(0.05, 0.46, 0); torso.add(arms);
-        arms.add(box(0.46, 0.13, 0.13, mTeam, 0.2, 0, 0.24));
-        arms.add(box(0.5, 0.13, 0.13, mTeam, 0.28, 0, -0.16));
-        const gunHolder = new THREE.Group(); gunHolder.position.set(0.42, 0.0, 0.06); gunHolder.rotation.order = 'YZX'; arms.add(gunHolder);
+        // The hands' frame: x right, y up, -z ahead, in gun metres (guns are drawn larger than the body).
+        const S = C().figure, hold = new THREE.Group();
+        hold.position.fromArray(S.chest); hold.rotation.y = -Math.PI / 2; hold.scale.setScalar(S.gunScale); torso.add(hold);
+        const unit = geo(1, 1, 1), piece = m => { const b = new THREE.Mesh(unit, m); hold.add(b); return b; };
+        const arm = side => ({ upper: piece(mTeam), fore: piece(mTeam), hand: piece(mGlove), shoulder: new THREE.Vector3(side * 0.27, 0.04, 0.04).divideScalar(S.gunScale), pole: new THREE.Vector3(side * 0.8, -0.55, 0.25).normalize() });
         const f = base(u, g, mats);
-        // Third person shows the same motion a little larger, so it reads from above.
-        const anim = WeaponAnim.create({ kickBack: 0.09, kickPitch: 0.18, kickRoll: 0.1 });
-        Object.assign(f, { legs, legL, legR, torso, head, arms, gunHolder, gunType: '', gunMods: '', gunMat: mGun, legAngle: u.aim, anim, mag: null, magY: 0 });
+        Object.assign(f, { legs, legL, legR, torso, head, hold, armL: arm(-1), armR: arm(1), rig: null, gunType: '', gunMods: '', gunMat: mGun, legAngle: u.aim, anim: WeaponAnim.create(), clock: ActionClock.create(), jolts: ActionClock.create(), recoil: 0, twist: 0 });
         f.ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.62, 28), new THREE.MeshBasicMaterial({ color: team, transparent: true, opacity: 0.7, depthWrite: false }));
         f.ring.rotation.x = -Math.PI / 2; f.ring.position.y = 0.03; g.add(f.ring);
         return f;
+    }
+
+    // A practice dummy: a padded post with a head and a target on its chest.
+    function dummy(u) {
+        const mats = [VisShader.lambert({ color: 0xc9a56a }), VisShader.lambert({ color: 0xd8483a }), VisShader.lambert({ color: 0xf0ece2 }), VisShader.lambert({ color: 0x5a4632 })];
+        const [mPad, mRed, mWhite, mWood] = mats, g = new THREE.Group(), torso = new THREE.Group();
+        g.add(torso);
+        torso.add(box(0.5, 0.1, 0.5, mWood, 0, 0.05, 0), box(0.12, 0.8, 0.12, mWood, 0, 0.4, 0));
+        torso.add(box(0.34, 0.66, 0.56, mPad, 0, 1.04, 0), box(0.12, 0.12, 1.1, mWood, 0, 1.2, 0));
+        torso.add(box(0.03, 0.4, 0.4, mWhite, 0.18, 1.06, 0), box(0.03, 0.24, 0.24, mRed, 0.195, 1.06, 0), box(0.03, 0.09, 0.09, mWhite, 0.21, 1.06, 0));
+        const head = box(0.32, 0.32, 0.32, mPad, 0, 1.56, 0); head.add(box(0.36, 0.08, 0.36, mRed, 0, 0.06, 0)); torso.add(head);
+        return Object.assign(base(u, g, mats), { torso, head, kind: 'dummy' });
     }
 
     function zombie(u) {
@@ -118,8 +106,9 @@ const Figures = (() => {
 
     // ---- live figures ----
     const figs = new Map(), corpses = [];
-    let scene = null;
-    function init(s) { scene = s; }
+    let scene = null, foley = null;
+    // onFoley(unit, sound, dB): a sound of hands on a gun is due, for every soldier, seen or not.
+    function init(s, onFoley) { scene = s; foley = onFoley || null; }
     function clear() {
         for (const f of figs.values()) { scene.remove(f.group); if (f.bar) scene.remove(f.bar.group); if (f.laser) scene.remove(f.laser); }
         for (const c of corpses) scene.remove(c.f.group);
@@ -128,7 +117,7 @@ const Figures = (() => {
     function get(u) {
         let f = figs.get(u.id);
         if (!f) {
-            f = u.kind === 'soldier' ? soldier(u) : zombie(u);
+            f = u.dummy ? dummy(u) : u.kind === 'soldier' ? soldier(u) : zombie(u);
             f.scale = f.group.scale.x;
             figs.set(u.id, f); scene.add(f.group);
         }
@@ -163,6 +152,15 @@ const Figures = (() => {
         if (b.ar) { const a = M.clamp(u.armor / C().unit.maxArmor, 0, 1); b.ar.visible = a > 0; b.ar.scale.x = Math.max(0.001, a); b.ar.position.x = -b.w * (1 - a) / 2; }
     }
 
+    // How far ahead of (x, z) along (dx, dz) a soldier's muzzle is.
+    const mz = new THREE.Vector3();
+    function muzzleOut(f, x, z, dx, dz) { return muzzle(f.id, mz) ? Math.max(0.5, (mz.x - x) * dx + (mz.z - z) * dz) : 1; }
+    // The end of a soldier's bore in the world as last drawn, into `out` (null without a gun).
+    function muzzle(id, out) {
+        const f = figs.get(id);
+        if (!f || !f.rig) return null;
+        return f.hold.localToWorld(f.rig.muzzle(out));
+    }
     function laser(f, u, world, show, x, z, aim) {
         if (!show) { if (f.laser) f.laser.visible = false; return; }
         if (!f.laser) {
@@ -172,7 +170,7 @@ const Figures = (() => {
             f.laser.frustumCulled = false;
             scene.add(f.laser);
         }
-        const k = f.vs, dx = Math.cos(aim), dz = Math.sin(aim), s0 = (u.r + u.weapons[u.cur].s.len + 0.3) * k;
+        const k = f.vs, dx = Math.cos(aim), dz = Math.sin(aim), s0 = muzzleOut(f, x, z, dx, dz);
         const d = GameMap.raycast(world.map, x, z, dx, dz, 30, GameMap.shotBlock);
         const p = f.laser.geometry.attributes.position.array;
         p[0] = x + dx * s0; p[1] = 1.18 * k; p[2] = z + dz * s0; p[3] = x + dx * d; p[4] = 1.0; p[5] = z + dz * d;
@@ -184,12 +182,13 @@ const Figures = (() => {
     // visible(u) says whether the local screen may show that unit.
     // view: { fps, camera, hideId, scale } — in first person the local body is hidden
     // and health bars face the camera; from above every figure is drawn `scale` times life size.
+    // view.turn: [degrees left, degrees up] the first-person view turned this frame.
     function update(world, alpha, dt, visible, localId, view = { fps: false }) {
         const live = new Set(), vs = view.fps ? 1 : view.scale || 1;
         for (const u of world.units) {
             live.add(u.id);
             const f = get(u);
-            if (f.dead) continue;
+            if (f.dead) { if (!u.alive) continue; revive(f); }
             const x = M.lerp(u.px, u.x, alpha), z = M.lerp(u.pz, u.z, alpha), aim = lerpAngle(u.pa, u.aim, alpha);
             const show = visible(u);
             f.group.visible = show && u.id !== view.hideId;
@@ -204,7 +203,8 @@ const Figures = (() => {
             const speed = Math.hypot(u.vx, u.vz);
             f.walk += speed * dt * (u.kind === 'zombie' ? 2.2 : 2.6) / f.scale;
             const swing = Math.sin(f.walk) * Math.min(1, speed / 2.5);
-            if (u.kind === 'soldier') poseSoldier(f, u, aim, speed, swing, dt);
+            if (f.kind === 'dummy') { f.torso.rotation.y = -aim; f.torso.rotation.z = -f.tiltX; f.torso.rotation.x = f.tiltZ; }
+            else if (u.kind === 'soldier') poseSoldier(f, u, aim, speed, swing, dt, alpha, u.id === localId ? view : null);
             else poseZombie(f, u, aim, swing, dt);
             healthBar(f, u, show && u.id !== localId && (u.kind === 'soldier' || u.hp < u.maxHp), view);
             laser(f, u, world, show && u.kind === 'soldier' && u.id !== view.hideId && u.weapons[u.cur].s.laser, x, z, aim);
@@ -215,7 +215,10 @@ const Figures = (() => {
         updateCorpses(dt, vs);
     }
 
-    function poseSoldier(f, u, aim, speed, swing, dt) {
+    const JOLTS = [['magOut', 0, 'magOut'], ['magIn', 0, 'magIn'], ['bolt', 0, 'bolt'], ['back', 0, 'cycle']], DRAW = [['end', -0.08, 'draw']], SHELL = [['end', 0, 'shellIn']];
+    const st = { ads: 0, sprint: false, stepRate: 0, grounded: true, crouch: 0, strafe: 0, turnYaw: 0, turnPitch: 0, turnRoll: 0, action: null, empty: false, lockBack: false, style: null };
+    const at = new THREE.Vector3(), rot = [0, 0, 0], elbow = new THREE.Vector3(), way = new THREE.Vector3(), bend = new THREE.Vector3();
+    function poseSoldier(f, u, aim, speed, swing, dt, alpha, view) {
         // Legs turn toward the walk, never more than ~100 degrees from the aim (it walks backward instead).
         let back = 1;
         if (speed > 0.3) {
@@ -225,23 +228,58 @@ const Figures = (() => {
         } else f.legAngle = lerpAngle(f.legAngle, aim, M.damp(6, dt));
         f.legs.rotation.y = -f.legAngle;
         f.legL.rotation.z = swing * 0.7 * back; f.legR.rotation.z = -swing * 0.7 * back;
-        f.torso.rotation.y = -aim;
-        f.torso.position.y = 0.72 + Math.abs(swing) * 0.05;
-        f.torso.rotation.z = -f.tiltX; f.torso.rotation.x = f.tiltZ;
-        const w = u.weapons[u.cur], mk = Object.values(w.mods).join();
+
+        const w = u.weapons[u.cur], W = C().weapons[w.type], S = C().figure, mk = JSON.stringify(w.mods);
         if (f.gunType !== w.type || f.gunMods !== mk) {
-            f.gunHolder.clear();
-            const gun = gunModel(w.type, w.mods, { mat: f.gunMat });
-            f.gunHolder.add(gun);
-            f.mag = gun.getObjectByName('mag') || null; f.magY = f.mag ? f.mag.position.y : 0;
+            if (f.rig) f.hold.remove(f.rig.root);
+            f.rig = GunRig.create(Guns.make(w.type, w.mods, f.gunMat), { ...S.hands, wide: S.gunWide, item: kind => Guns.grenade(kind, f.gunMat) });
+            f.hold.add(f.rig.root);
             f.gunType = w.type; f.gunMods = mk;
         }
-        // The shared weapon motion: recoil, reload tilt and magazine, draw.
-        const p = f.anim.update(dt, speed / C().unit.runSpeed);
-        f.arms.position.set(0.05 - p.back * 1.4, 0.46 + p.up, p.side);
-        f.gunHolder.rotation.set(p.roll, -p.yaw, p.pitch);
-        if (f.mag) { f.mag.position.y = f.magY - p.mag * 0.25; f.mag.visible = p.mag < 0.9; }
+        // What the hands are doing, now rather than at the last step.
+        const a = Weapons.action(u, alpha * C().sim.step), D = f.rig.gun.data;
+        st.ads = u.ads || 0; st.stepRate = speed / S.stride; st.action = a; st.empty = w.ammo <= 0; st.lockBack = !!W.lockBack; st.style = D.style;
+        st.strafe = view && view.fps ? M.clamp((-u.vx * Math.sin(aim) + u.vz * Math.cos(aim)) / C().unit.runSpeed, -1, 1) : 0;
+        st.turnYaw = view && view.turn ? view.turn[0] : 0; st.turnPitch = view && view.turn ? view.turn[1] : 0;
+        for (const c of f.jolts.step(a, a.type === 'draw' ? DRAW : a.type === 'shells' && a.phase === 'insert' ? SHELL : JOLTS)) f.anim.impulse(c[2]);
+        if (foley) for (const c of f.clock.step(a, foleyCues(W.model, a))) foley(u, c[2], c[3] || 0);
+        const p = f.anim.update(dt, st);
+
+        // The gun at the chest, nearer the eye line when aiming; the body turns a little with a throw.
+        f.recoil *= Math.exp(-dt * 16);
+        const go = a.type === 'throw' ? a.marks.out : 0, wind = a.type !== 'throw' ? 0 : a.p < go ? -Math.sin(a.p / go * Math.PI * 0.5) : Math.max(0, 1 - (a.p - go) / 0.35) * 0.8;
+        f.twist += (wind * S.throwTwist - f.twist) * M.damp(24, dt);
+        const k = st.ads;
+        for (let i = 0; i < 3; i++) { at.setComponent(i, M.lerp(S.hold[i], S.aim[i], k)); rot[i] = M.lerp(S.holdRot[i], 0, k); }
+        at.z += f.recoil;
+        f.rig.place(p, at, rot, null, S.poseScale);
+        f.torso.rotation.y = -aim + f.twist;
+        f.torso.position.y = 0.72 + Math.abs(swing) * 0.05;
+        f.torso.rotation.z = -f.tiltX - k * 0.1; f.torso.rotation.x = f.tiltZ;
+        f.head.rotation.x = k * 0.22; // cheek on the stock
+        limb(f.armR, f.rig.right, S); limb(f.armL, f.rig.left, S);
         f.ring.visible = true;
+    }
+    // An arm from its shoulder to `hand`, the elbow bent out toward its pole.
+    function limb(arm, hand, S) {
+        way.subVectors(hand, arm.shoulder);
+        const d = way.length() || 1e-4, L = S.armLength / S.gunScale / 2, h = Math.sqrt(Math.max(0, L * L - d * d / 4));
+        way.divideScalar(d);
+        bend.copy(arm.pole).addScaledVector(way, -arm.pole.dot(way)).normalize();
+        elbow.copy(arm.shoulder).addScaledVector(way, d / 2).addScaledVector(bend, h);
+        const t = S.armThick / S.gunScale;
+        GunRig.stretch(arm.upper, arm.shoulder, elbow, t); GunRig.stretch(arm.fore, elbow, hand, t * 0.9);
+        arm.hand.position.copy(hand); arm.hand.quaternion.copy(arm.fore.quaternion); arm.hand.scale.set(t * 1.02, t * 1.02, t * 1.02);
+    }
+    // The handling sounds of what the hands are doing (gameConfig.foley), as cues with the length they were timed for.
+    const cueLists = new Map();
+    function foleyCues(model, a) {
+        const F = C().foley, G = F[model] || {};
+        const set = a.type === 'reload' ? G[a.kind] : a.type === 'cycle' ? G.cycle : a.type === 'shells' ? (G.shells || {})[a.phase] : a.type === 'inspect' ? F.inspect[a.phase] : F[a.type];
+        if (!set) return null;
+        let l = cueLists.get(set);
+        if (!l) { l = set.cues.slice(); l.stretch = set.dur; cueLists.set(set, l); }
+        return l;
     }
 
     function poseZombie(f, u, aim, swing, dt) {
@@ -263,14 +301,15 @@ const Figures = (() => {
         if (st === 'fuse') { const p = 1 + Math.abs(Math.sin(performance.now() * 0.03)) * 0.25; f.group.scale.setScalar(f.scale * f.vs * p); }
     }
 
-    // ---- weapon events (shared with the first-person view model) ----
-    const animOf = id => { const f = figs.get(id); return f && f.anim ? f.anim : null; };
-    function fire(id, strength) { const a = animOf(id); if (a) a.fire(strength); }
-    function reload(id, time, hold) { const a = animOf(id); if (a) a.reload(time, hold); }
-    function insert(id) { const a = animOf(id); if (a) a.insert(); }
-    function finishReload(id) { const a = animOf(id); if (a) a.finish(); }
-    function draw(id, time) { const a = animOf(id); if (a) a.draw(time); }
-    function empty(id) { const a = animOf(id); if (a) a.empty(); }
+    // ---- shots ----
+    // A shot from soldier `id` with gun `type`: the gun kicks.
+    function fire(id, type) {
+        const f = figs.get(id);
+        if (!f || !f.anim) return;
+        const W = C().weapons[type];
+        f.anim.fire(W.vis, Guns.boltOnFire(type));
+        f.recoil = Math.min(0.12, f.recoil + W.vis.back * C().figure.recoil);
+    }
 
     // ---- hits and deaths ----
     // A hit along (dx, dz): flash, punch and lean the figure away.
@@ -322,11 +361,18 @@ const Figures = (() => {
             }
         }
     }
+    // Back on its feet (a practice dummy).
+    function revive(f) {
+        f.dead = false;
+        const i = corpses.findIndex(c => c.f === f);
+        if (i >= 0) corpses.splice(i, 1);
+        f.group.quaternion.identity(); f.tiltX = f.tiltZ = f.flash = f.punch = 0;
+    }
     // Colours of a figure, for its gibs.
     function colors(id) {
         const f = figs.get(id);
         return f ? f.mats.map(m => m.color.getHex()) : [0x6f8a5c];
     }
 
-    return { init, clear, update, hit, die, colors, gunModel, box, fire, reload, insert, finishReload, draw, empty, anim: animOf, figure: id => figs.get(id) };
+    return { init, clear, update, hit, die, colors, box, fire, muzzle, pose: id => { const f = figs.get(id); return f && f.anim ? f.anim.pose : null; }, figure: id => figs.get(id) };
 })();

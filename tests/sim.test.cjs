@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs'), vm = require('vm'), path = require('path');
 
 const FILES = ['game_config.js', 'core/math.js', 'core/loop.js', 'core/map.js', 'core/weapons.js', 'core/perception.js',
-    'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/autofire.js'];
+    'core/zone.js', 'core/nades.js', 'core/range.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/autofire.js'];
 function load() {
     const ctx = vm.createContext({ console, Math, Date });
     for (const f of FILES) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), ctx, { filename: f });
@@ -222,4 +222,159 @@ test('zombie waves come, are cleared, and the next one starts', () => {
     })()`);
     assert.ok(r.wave >= 3, 'reached wave 3');
     assert.ok(r.kills >= 10);
+});
+
+// A world with only the local soldier left standing, and a helper that steps it: go(input, steps) -> its events.
+const ALONE = `
+    const w = Sim.create({ mode: 'ffa', map: 'medium', seed: 7 }), me = Sim.local(w);
+    for (const u of w.units) if (u !== me) u.alive = false;
+    w.pickups.length = 0;
+    w.over = true; // (nobody left to win: keep the world running)
+    me.x = me.px = 18.5; me.z = me.pz = 11.5; me.aim = me.pa = 0;
+    const go = (inp = {}, n = 1) => { const ev = []; for (let i = 0; i < n; i++) { Sim.step(w, 1 / 60, { [me.id]: { ...Sim.IDLE, aim: 0, ...inp } }); ev.push(...w.events); w.events.length = 0; } return ev; };
+    const hold = (type, ammo) => { me.weapons[0] = Weapons.make(type); me.weapons[0].ammo = ammo; me.cur = 0; me.mags = 5; me.swapT = 0; return me.weapons[0]; };
+`;
+
+test('reload: quicker with rounds left than empty; the rounds count once the new magazine is home', () => {
+    const r = run(`(() => { ${ALONE}
+        const out = {};
+        for (const type of gameConfig.primaries.concat('pistol')) {
+            const W = gameConfig.weapons[type];
+            if (W.reloadMode === 'shell') continue;
+            const time = ammo => {
+                const g = hold(type, ammo); g.cd = 0;
+                let n = 0, home = 0;
+                go({ reload: true }); n++;
+                while (g.reloadT > 0 && n < 600) { go(); n++; if (!home && g.ammo > ammo) home = n; }
+                return { t: n / 60, home: home / 60, full: g.ammo === g.s.mag };
+            };
+            out[type] = { tac: time(1), empty: time(0), cfg: W };
+        }
+        return out;
+    })()`);
+    for (const [type, o] of Object.entries(r)) {
+        assert.ok(Math.abs(o.tac.t - o.cfg.reload) < 0.05, `${type} tactical ${o.tac.t}`);
+        assert.ok(Math.abs(o.empty.t - o.cfg.reloadEmpty) < 0.05, `${type} empty ${o.empty.t}`);
+        assert.ok(o.tac.t < o.empty.t && o.tac.full && o.empty.full, type);
+        for (const k of ['tac', 'empty']) assert.ok(Math.abs(o[k].home / o[k].t - o.cfg.marks[k].magIn) < 0.04, `${type} ${k}: loaded on the mark`);
+    }
+});
+
+test('swapping away before the magazine is home loses the reload, after it keeps the rounds', () => {
+    const r = run(`(() => { ${ALONE}
+        const cut = share => {
+            const g = hold('rifle', 3); me.mags = 5;
+            go({ reload: true });
+            while (g.reloadDur - g.reloadT < share * g.reloadDur) go();
+            go({ swap: true });
+            return { ammo: g.ammo, mags: Math.round(me.mags * 100) / 100, reloading: g.reloadT > 0, cur: me.cur };
+        };
+        return { early: cut(0.4), late: cut(0.7) };
+    })()`);
+    assert.deepStrictEqual(r.early, { ammo: 3, mags: 5, reloading: false, cur: 1 });
+    assert.strictEqual(r.late.ammo, 28);
+    assert.ok(r.late.mags < 5 && !r.late.reloading);
+});
+
+test('an empty gun reloads by itself; an early press is remembered until the hands are free', () => {
+    const r = run(`(() => { ${ALONE}
+        const g = hold('rifle', 1);
+        go({ fire: true });
+        const at0 = g.reloadT > 0; go({}, 30);
+        const auto = g.reloadT > 0;
+        // The pump is still moving: the press waits for it, then the reload begins.
+        const s = hold('shotgun', 3); go({ fire: true });
+        go({ reload: true }); const during = { pump: s.cycT > 0, reloading: s.reloadT > 0 };
+        go({}, Math.ceil(gameConfig.weapons.shotgun.cycle * 60));
+        return { at0, auto, during, after: s.reloadT > 0 };
+    })()`);
+    assert.deepStrictEqual(r, { at0: false, auto: true, during: { pump: true, reloading: false }, after: true });
+});
+
+test('what the hands do, for the views: draw, reload, pump, bolt, shells, a look, a throw', () => {
+    const r = run(`(() => { ${ALONE}
+        const seen = [], note = n => { for (let i = 0; i < n; i++) { go(); const a = Weapons.action(me), k = a.type + (a.phase ? ':' + a.phase : '') + (a.kind && a.type !== 'shells' ? ':' + a.kind : ''); if (seen[seen.length - 1] !== k) seen.push(k); } };
+        const s = hold('shotgun', 0); me.mags = 2 / 6; s.cd = 0;
+        note(1); go({ reload: true }); note(120);
+        const pump = seen.splice(0);
+        go({ fire: true }); note(50); const cycle = seen.splice(0);
+        go({ swap: true }); note(30); const draw = seen.splice(0);
+        go({ look: true }); note(20); go({ fire: true }); note(20); const look = seen.splice(0);
+        go({ nade: 'frag', nadeD: 6 }); note(45); const thrown = seen.splice(0);
+        // The last round of a bolt action: no cycle, its empty reload opens the bolt.
+        const m = hold('marksman', 1); go({ fire: true }); note(40); const bolt = seen.splice(0);
+        return { pump, cycle, draw, look, thrown, bolt };
+    })()`);
+    assert.deepStrictEqual(r.pump, ['idle', 'shells:start', 'shells:insert', 'shells:pump', 'idle']);
+    assert.deepStrictEqual(r.cycle, ['cycle', 'idle']);
+    assert.deepStrictEqual(r.draw, ['draw', 'idle']);
+    assert.deepStrictEqual(r.look, ['inspect:look', 'inspect:out', 'idle']);
+    assert.deepStrictEqual(r.thrown, ['throw:frag', 'idle']);
+    assert.deepStrictEqual(r.bolt, ['idle', 'reload:empty']);
+});
+
+test('aiming down the sights: slower on the feet, tighter shots, not while reloading', () => {
+    const r = run(`(() => { ${ALONE}
+        const g = hold('rifle', 20);
+        go({ mx: 1 }, 40); const hip = { v: me.speedNow, s: Weapons.spread(me, g) };
+        go({ mx: 1, ads: true }, 40); const aim = { v: me.speedNow, s: Weapons.spread(me, g), ads: me.ads };
+        go({ reload: true, ads: true }); go({ ads: true }, 30);
+        return { hip, aim, reloading: me.ads };
+    })()`);
+    assert.ok(r.aim.v < r.hip.v * 0.7 && r.aim.s < r.hip.s * 0.7, JSON.stringify(r));
+    assert.strictEqual(r.aim.ads, 1);
+    assert.strictEqual(r.reloading, 0);
+});
+
+test('a frag lands about where it was thrown, hurts enemies in the open and spares behind walls; a kit runs out', () => {
+    const r = run(`(() => { ${ALONE}
+        const foe = w.units.find(u => u !== me);
+        const land = [4, 8, 12].map(d => { me.nades.frag = 1; me.x = 18.5; me.z = 11.5; const ev = [...go({ nade: 'frag', nadeD: d }), ...go({}, 200)]; const b = ev.find(e => e.t === 'explosion'); return b ? Math.hypot(b.x - me.x, b.z - me.z) : -1; });
+        Object.assign(foe, { alive: true, hp: 100, armor: 0, x: 24.5, z: 11.5 }); foe.brain = null; foe.isBot = false;
+        me.nades.frag = 1; go({ nade: 'frag', nadeD: 6 }); go({}, 200);
+        const hurt = foe.hp, left = me.nades.frag;
+        const none = go({ nade: 'frag', nadeD: 6 }).some(e => e.t === 'throwing');
+        // Row 10 of the medium map is a wall at x = 2..6: someone right behind it is safe.
+        foe.hp = 100; foe.x = 4.5; foe.z = 9.4; Sim.explode(w, 4.5, 11.6, 6, 80, 5, me.id, { weapon: 'frag', team: me.team, self: 0.5 });
+        return { land, hurt, left, none, walled: foe.hp, wall: GameMap.tileAt(w.map, 4.5, 10.5) === GameMap.WALL };
+    })()`);
+    [4, 8, 12].forEach((d, i) => assert.ok(Math.abs(r.land[i] - d) < 0.35, `thrown ${d}, went off ${r.land[i]}`));
+    assert.ok(r.hurt < 60, `hurt: ${r.hurt}`);
+    assert.strictEqual(r.left, 0);
+    assert.strictEqual(r.none, false, 'an empty kit throws nothing');
+    assert.deepStrictEqual([r.wall, r.walled], [true, 100]);
+});
+
+test('smoke hides whoever is behind or in it, but not someone right in front of you, and clears', () => {
+    const r = run(`(() => { ${ALONE}
+        const foe = w.units.find(u => u !== me);
+        Object.assign(foe, { alive: true, x: 26.5, z: 11.5, inBush: false, isBot: false, brain: null });
+        const open = Perception.sees(w, me, foe);
+        w.smokes.push({ id: 1, x: 22.5, z: 11.5, t: 2 });
+        const behind = Perception.sees(w, me, foe), reach = Perception.smokeReach(w, me.x, me.z, 1, 0, 11);
+        foe.x = 22.5; const inside = Perception.sees(w, me, foe);
+        me.x = 21.3; const close = Perception.sees(w, me, foe); me.x = 18.5;
+        foe.x = 26.5; go({}, 60 * (gameConfig.nades.smoke.last - 1));
+        return { open, behind, inside, close, reach, after: Perception.sees(w, me, foe), left: w.smokes.length };
+    })()`);
+    assert.deepStrictEqual({ ...r, reach: r.reach < 3 }, { open: true, behind: false, inside: false, close: true, reach: true, after: true, left: 0 });
+});
+
+test('the practice range: guns come back, dummies fall and stand up, it never ends', () => {
+    const r = run(`(() => {
+        const w = Sim.create({ mode: 'range', seed: 1 }), me = Sim.local(w), dummies = w.units.filter(u => u.dummy);
+        const free = [...dummies, ...w.pickups].every(p => GameMap.walkable(w.map, Math.floor(p.x), Math.floor(p.z)));
+        const go = (inp, n = 1) => { for (let i = 0; i < n; i++) { Sim.step(w, 1 / 60, { [me.id]: { ...Sim.IDLE, aim: me.aim, ...inp } }); w.events.length = 0; } };
+        const racks = w.pickups.length;
+        const gun = w.pickups.find(p => p.kind === 'weapon' && p.weapon.type === 'heavy');
+        me.x = gun.x; me.z = gun.z; go({ interact: true }); go({}, 5);
+        const took = me.weapons[0].type, fewer = w.pickups.filter(p => p.kind === 'weapon' && p.weapon.type === 'heavy').length;
+        go({}, 600);
+        const back = w.pickups.length === racks;
+        const d = dummies[0]; me.x = w.map.center.x; me.z = w.map.center.z;
+        Sim.damage(w, d, 999, { srcId: me.id, kind: 'bullet' }); const down = !d.alive; go({}, 180);
+        const walked = dummies.filter(u => u.dummy.move).every(u => Math.hypot(u.x - u.dummy.x, u.z - u.dummy.z) <= Math.hypot(...u.dummy.move) + 0.5);
+        return { free, took, fewer, back, down, up: d.alive && d.hp === d.maxHp, over: w.over, downs: Range.report(w).downs, walked, mags: me.mags };
+    })()`);
+    assert.deepStrictEqual(r, { free: true, took: 'heavy', fewer: 0, back: true, down: true, up: true, over: false, downs: 1, walked: true, mags: 10 });
 });

@@ -8,7 +8,7 @@ const WorldView = (() => {
     // Two cameras and their rigs: top-down and first person. `mode` picks one.
     let topCam, fpsCam, top, fps, viewmodel, mode = 'top', fog = null;
     let visRT, visScene, visCam, fans = [];
-    let bushMat, zoneWall, zoneNext, zoneMat, aimLine = null;
+    let bushMat, zoneWall, zoneNext, zoneMat, aimLine = null, throwLine = null, throwRing = null, floorGun = null;
     // Pick-ups as the local team knows them: unseen ones are not drawn; seen ones
     // stay drawn (darkened outside sight); one taken while out of sight stays as
     // a dark memory until its spot is seen again.
@@ -26,7 +26,9 @@ const WorldView = (() => {
         fpsCam = new THREE.PerspectiveCamera(C().fps.fov, 1, 0.05, 160);
         top = TopDownRig.create(topCam, C().camera);
         fps = FpsRig.create(fpsCam, C().fps);
-        viewmodel = Viewmodel.create(renderer, { makeGun: (type, mods) => Figures.gunModel(type, mods, { plain: true }) });
+        const plain = new THREE.MeshLambertMaterial({ vertexColors: true });
+        viewmodel = Viewmodel.create(renderer, { makeGun: (type, mods) => Guns.make(type, mods, plain), item: kind => Guns.grenade(kind, plain) });
+        floorGun = VisShader.lambert({ vertexColors: true, color: new THREE.Color().setScalar(C().figure.gunBright) });
         fog = new THREE.Fog(0x06080b, C().fps.fogNear, C().fps.fogFar);
         scene.add(new THREE.HemisphereLight(0xc8d8ff, 0x3a3228, 1.25));
         const sun = new THREE.DirectionalLight(0xfff4e0, 1.7);
@@ -49,6 +51,14 @@ const WorldView = (() => {
         aimLine = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.5, toneMapped: false }));
         aimLine.visible = false; aimLine.renderOrder = 6;
         scene.add(aimLine);
+        // Aiming a grenade: its path, bounces and all, and the ground it will reach.
+        throwLine = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 8, 6), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthTest: false, toneMapped: false }), 64);
+        throwLine.instanceMatrix.setUsage(THREE.DynamicDrawUsage); throwLine.frustumCulled = false; throwLine.visible = false; throwLine.renderOrder = 7;
+        const tr = new THREE.RingGeometry(0.965, 1, 72); tr.rotateX(-Math.PI / 2);
+        throwRing = new THREE.Mesh(tr, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, toneMapped: false })); throwRing.visible = false; throwRing.renderOrder = 6;
+        const td = new THREE.CircleGeometry(1, 48); td.rotateX(-Math.PI / 2);
+        throwRing.add(new THREE.Mesh(td, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.12, depthTest: false, depthWrite: false, toneMapped: false })));
+        scene.add(throwLine, throwRing);
         resize();
         window.addEventListener('resize', resize);
     }
@@ -228,7 +238,8 @@ const WorldView = (() => {
         visScene.add(mesh);
         return mesh;
     }
-    function fillFan(fan, map, x, z, aim, vis) {
+    function fillFan(fan, world, x, z, aim, vis) {
+        const map = world.map;
         const V = C().vision, R = V.rays, pos = fan.geometry.attributes.position.array, col = fan.geometry.attributes.color.array;
         const half = vis.fov / 2, soft = V.edgeSoft * M.DEG;
         pos[0] = x; pos[1] = 0; pos[2] = z; col[0] = col[1] = col[2] = 1;
@@ -238,7 +249,10 @@ const WorldView = (() => {
             const maxR = M.lerp(vis.near, vis.range, e);
             const hit = GameMap.raycast(map, x, z, dx, dz, maxR, GameMap.sightBlock);
             let outer, outerI;
-            if (hit < maxR) { outer = hit + V.wallBite; outerI = 1; } else { outer = maxR; outerI = 0; }
+            // Smoke closes the view before a wall does.
+            const smoke = Perception.smokeReach(world, x, z, dx, dz, maxR);
+            if (smoke < hit) { outer = smoke; outerI = 0; }
+            else if (hit < maxR) { outer = hit + V.wallBite; outerI = 1; } else { outer = maxR; outerI = 0; }
             const inner = Math.min(outer, maxR * 0.78);
             const k = (1 + i * 2) * 3;
             pos[k] = x + dx * inner; pos[k + 1] = 0; pos[k + 2] = z + dz * inner;
@@ -254,7 +268,7 @@ const WorldView = (() => {
         for (let i = 0; i < fans.length; i++) {
             const v = viewers[i];
             fans[i].visible = !!v;
-            if (v) fillFan(fans[i], world.map, v.x, v.z, v.aim, Perception.vision(v.unit));
+            if (v) fillFan(fans[i], world, v.x, v.z, v.aim, Perception.vision(v.unit));
         }
         renderer.setRenderTarget(visRT);
         renderer.render(visScene, visCam);
@@ -281,8 +295,10 @@ const WorldView = (() => {
         g.add(body);
         let glow;
         if (p.kind === 'weapon') {
-            const gun = Figures.gunModel(p.weapon.type, p.weapon.mods);
-            gun.scale.setScalar(1.35); gun.position.x = -0.5; gun.rotation.z = 0.1;
+            // Lying on its side, so its outline shows from above, turning about its middle.
+            const gun = Guns.make(p.weapon.type, p.weapon.mods, floorGun).group, k = 1.75;
+            gun.scale.setScalar(k); gun.rotation.set(0, 0, 1.35);
+            const mid = new THREE.Box3().setFromObject(gun).getCenter(tmpV); gun.position.copy(mid).negate();
             body.add(gun); glow = TIER[p.weapon.s.tier] || TIER[0];
         } else if (p.kind === 'ammo') {
             // A small crate with magazines on top.
@@ -357,10 +373,13 @@ const WorldView = (() => {
     function kick(dx, dz, amount) { if (mode === 'top') top.kick(dx, dz, amount); }
     // Top-down: follow (fx, fz) leading the aim; `over` may set follow/lookAhead/halfWidth.
     function updateTop(fx, fz, aim, dt, aimDist = 1, over) { top.update(fx, fz, aim, aimDist, dt, over); }
-    // First person: eye over (x, z); speed01 for bob; kick from the weapon pose.
-    function updateFps(x, z, dt, speed01, kick) {
-        fps.options.fov = C().fps.fov;
+    // First person: eye over (x, z); speed01 for bob; kick from the weapon pose; zoom from the sights.
+    // Returns the vertical field of view in use, in radians.
+    function updateFps(x, z, dt, speed01, kick, zoom = 1) {
+        const half = Math.atan(Math.tan(C().fps.fov * M.DEG / 2) / zoom);
+        fps.options.fov = half * 2 / M.DEG;
         fps.update(x, z, dt, speed01, kick);
+        return half * 2;
     }
 
     // canSee(x, z) and team: what the local team sees, for the pick-ups it knows of.
@@ -385,6 +404,21 @@ const WorldView = (() => {
         aimLine.material.color.setHex(firing ? 0xff4a4a : 0xffffff);
     }
 
+    // Aiming a grenade of `kind` from (x, z) along `aim`, `dist` metres out; null kind hides it.
+    const path = [], tm = new THREE.Matrix4();
+    function setThrow(map, x, z, aim, dist, kind) {
+        throwLine.visible = throwRing.visible = !!kind;
+        if (!kind) return;
+        const end = Nades.predict(map, x, z, aim, dist, kind, path), N = C().nades, color = kind === 'smoke' ? 0xd8e4f0 : 0xffa24a;
+        const n = Math.min(64, path.length);
+        for (let i = 0; i < n; i++) { const s = 0.55 + 0.45 * (i / n); throwLine.setMatrixAt(i, tm.makeScale(s, s, s).setPosition(path[i][0], path[i][1], path[i][2])); }
+        throwLine.count = n; throwLine.instanceMatrix.needsUpdate = true;
+        throwLine.material.color.setHex(color);
+        const r = kind === 'smoke' ? N.smoke.radius : N.frag.blastRadius;
+        throwRing.position.set(end.x, 0.06, end.z); throwRing.scale.set(r, 1, r);
+        throwRing.material.color.setHex(color); throwRing.children[0].material.color.setHex(color);
+    }
+
     // World point -> CSS pixels.
     function project(x, y, z) {
         tmpV.set(x, y, z).project(mode === 'fps' ? fpsCam : topCam);
@@ -402,7 +436,7 @@ const WorldView = (() => {
     function metresPerPixel() { return top.metresPerPixel(window.innerHeight); }
 
     return {
-        init, buildMap, renderVision, setMode, updateTop, updateFps, render, addTrauma, kick, project, screenToGround, metresPerPixel, setBushFade, setAimLine, fpsMuzzleWorld,
+        init, buildMap, renderVision, setMode, updateTop, updateFps, render, addTrauma, kick, project, screenToGround, metresPerPixel, setBushFade, setAimLine, setThrow, fpsMuzzleWorld,
         get scene() { return scene; }, get camera() { return mode === 'fps' ? fpsCam : topCam; }, get renderer() { return renderer; },
         get mode() { return mode; }, get top() { return top; }, get fps() { return fps; }, get viewmodel() { return viewmodel; }
     };

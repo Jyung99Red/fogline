@@ -54,6 +54,7 @@ const Zombies = (() => {
                 W.state = 'break'; W.t = cfg.breakTime;
                 w.events.push({ t: 'waveClear', n: W.n });
                 supplies(w, me);
+                Nades.give(me, C().nades.waveBonus);
             }
             // Idle zombies are pointed at the living now and then, so a wave never stalls.
             W.huntT -= dt;
@@ -112,7 +113,7 @@ const Zombies = (() => {
             const d = Math.hypot(s.x - u.x, s.z - u.z);
             if (d > Z.sight || (s.inBush && d > 2.5)) continue;
             if (d > 2.5 && Math.abs(M.angleDiff(u.aim, Math.atan2(s.z - u.z, s.x - u.x))) > 1.3) continue;
-            if (!GameMap.clear(w.map, u.x, u.z, s.x, s.z, GameMap.sightBlock)) continue;
+            if (!GameMap.clear(w.map, u.x, u.z, s.x, s.z, GameMap.sightBlock) || Perception.smoked(w, u.x, u.z, s.x, s.z)) continue;
             u.targetId = s.id; u.awareT = 7; u.lastKnown = { x: s.x, z: s.z };
         }
         for (let i = w.noises.length - 1; i >= 0; i--) {

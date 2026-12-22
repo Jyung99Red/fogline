@@ -1,6 +1,7 @@
 // Sound with WebAudio. Most sounds are built once as sample buffers by
-// ui/sfx_synth.js (guns, rounds passing and striking, footsteps, hits, gun
-// handling, blasts), a few are synthesised live (zombie voices, alarms, UI).
+// ui/sfx_synth.js (guns, rounds passing and striking, footsteps, hits,
+// grenades, blasts) and ui/foley_synth.js (hands on a gun: reloads, bolts,
+// pumps), a few are synthesised live (zombie voices, alarms, UI).
 // A sound placed in the world is panned by which side of the listener it is
 // on, quieter and duller with distance, muffled behind a wall, and sent to
 // an open-air or a room echo by where it happened. No sound files.
@@ -14,7 +15,7 @@ const Sfx = (() => {
     const RECIPES = {};
     for (const g of Object.keys(Syn.GUNS)) {
         RECIPES['gun.' + g] = [4, sr => Syn.gunshot(Syn.GUNS[g], sr)];
-        RECIPES['act.' + g] = [2, sr => Syn.action(Syn.GUNS[g], sr)];
+        if (Syn.GUNS[g].mech) RECIPES['act.' + g] = [2, sr => Syn.action(Syn.GUNS[g], sr)];
     }
     Object.assign(RECIPES, {
         'step.ground': [4, sr => Syn.step(sr, 'ground')], 'step.indoor': [4, sr => Syn.step(sr, 'indoor')], 'step.bush': [3, sr => Syn.step(sr, 'bush')],
@@ -27,7 +28,9 @@ const Sfx = (() => {
         boom: [2, sr => Syn.explosion(sr)]
     });
     for (const g of Object.keys(Syn.GUNS)) RECIPES['sup.' + g] = [3, sr => Syn.suppressed(Syn.GUNS[g], sr)];
-    for (const h of ['magOut', 'magIn', 'boltBack', 'boltHome', 'slide', 'shellIn', 'pumpBack', 'pumpHome', 'dry', 'draw']) RECIPES[h] = [2, sr => Syn.handling(sr, h)];
+    Object.assign(RECIPES, { dry: [2, sr => Syn.dry(sr)], clink: [3, sr => Syn.clink(sr)], pop: [2, sr => Syn.smokePop(sr)] });
+    let take = 1;
+    for (const f of FoleySynth.names) RECIPES['fol.' + f] = [2, sr => FoleySynth.render(f, sr, take++)];
     const bank = new Map(), lastPick = new Map(), queue = Object.keys(RECIPES);
 
     function toBuffer(a) {
@@ -175,13 +178,14 @@ const Sfx = (() => {
     }
 
     // ---- guns ----
-    // Loudness, echo send and spent case of each gun's report.
+    // Loudness, echo send and spent case of each gun's report (none for a pump or a bolt: its foley has it).
     const GUN = {
         pistol: { gain: 0.75, wet: 0.25, casing: 'brass' },
         smg: { gain: 0.7, wet: 0.22, casing: 'brass' },
         rifle: { gain: 0.9, wet: 0.35, casing: 'brass' },
-        shotgun: { gain: 1, wet: 0.4, casing: 'hull' },
-        marksman: { gain: 1, wet: 0.45, casing: 'brass' }
+        heavy: { gain: 0.95, wet: 0.38, casing: 'brass' },
+        shotgun: { gain: 1, wet: 0.4 },
+        marksman: { gain: 1, wet: 0.45 }
     };
     // o: { suppressed, local (your own gun: its action and brass are heard too), low (your magazine is nearly empty) }
     function gun(kind, x, z, o = {}) {
@@ -193,9 +197,9 @@ const Sfx = (() => {
         const rate = vary(0.03);
         play((sup ? 'sup.' : 'gun.') + kind, d, 0, rate);
         if (!o.local) return;
-        play('act.' + kind, d, 0, rate, sup ? 0.6 : 0.35);
+        if (RECIPES['act.' + kind]) play('act.' + kind, d, 0, rate, sup ? 0.6 : 0.35);
         if (o.low) play('low', d, 0, 1, 0.35);
-        if (allow(0.3)) play(P.casing, d, 0.36 + Math.random() * 0.12, vary(0.06), 0.12);
+        if (P.casing && allow(0.3)) play(P.casing, d, 0.36 + Math.random() * 0.12, vary(0.06), 0.12);
     }
     // A round passing close by: a supersonic crack, or the whiz of a slower one.
     function flyby(x, z, supersonic) {
@@ -242,35 +246,21 @@ const Sfx = (() => {
         play('boom', out(x, z, 1.2, 70, 0.8), 0, vary(0.05));
     }
 
-    // ---- gun handling (your own) ----
-    // A magazine reload, timed to the reload animation (magazine out from
-    // 22%, home by 72%, the bolt racked at 80-93%); a pistol drops its slide instead.
-    const RELOAD = {
-        mag: [['magOut', 0.24], ['magIn', 0.64], ['boltBack', 0.8], ['boltHome', 0.87]],
-        pistol: [['magOut', 0.24], ['magIn', 0.64], ['slide', 0.84]]
-    };
-    const scheduled = [];
-    function reload(sound, duration) {
-        cancelReload();
-        if (!ready()) return;
-        const d = out(undefined, undefined, 0.5, 0, 0.08);
-        for (const [name, at] of RELOAD[sound] || RELOAD.mag) { const s = play(name, d, at * duration); if (s) scheduled.push(s); }
-    }
-    // The reload was cut short (gun swapped, death): the rest of it stays unheard.
-    function cancelReload() {
-        for (const s of scheduled) { try { s.stop(); } catch (_) { /* never started */ } }
-        scheduled.length = 0;
-    }
-    function shell() { if (ready()) play('shellIn', out(undefined, undefined, 0.5, 0, 0.08), 0, vary(0.04)); }
-    function pump() {
-        if (!ready()) return;
-        const d = out(undefined, undefined, 0.55, 0, 0.08);
-        play('pumpBack', d); play('pumpHome', d, 0.14);
+    // ---- hands ----
+    // A sound of hands on a gun (ui/foley_synth.js), `db` louder or quieter: your own, or
+    // another soldier's at (x, z), heard only close by.
+    function foley(name, db, local, x, z) {
+        if (!ready() || !RECIPES['fol.' + name] || !allow(local ? 0.2 : 0.3)) return;
+        const F = gameConfig.foley, g = F.gain * Math.pow(10, db / 20);
+        play('fol.' + name, local ? out(undefined, undefined, g, 0, 0.08) : out(x, z, g * F.near, F.nearRange, 0.15), 0, vary(0.03));
     }
     // The hammer falling on an empty chamber.
     function dry() { if (ready()) play('dry', out(undefined, undefined, 0.45, 0, 0.05)); }
-    // A gun brought up (swap, pick-up).
-    function draw() { cancelReload(); if (ready()) play('draw', out(undefined, undefined, 0.35, 0, 0.05), 0, vary(0.05)); }
+
+    // ---- grenades ----
+    // One knocking on something at speed `v`.
+    function clink(x, z, v) { if (ready() && allow(0.4)) play('clink', out(x, z, 0.55 * M.clamp(v / 6, 0.25, 1), 16, 0.2), 0, vary(0.08)); }
+    function smoke(x, z) { if (ready()) play('pop', out(x, z, 0.8, 24, 0.25), 0, vary(0.05)); }
 
     // ---- zombies (live voices) ----
     function groan(x, z, kind) {
@@ -346,7 +336,7 @@ const Sfx = (() => {
     return {
         unlock, setVolume, setMuted, setListener,
         gun, flyby, impact, step, flesh, armor, hitmark, hurt, explosion,
-        reload, cancelReload, shell, pump, dry, draw,
+        foley, dry, clink, smoke,
         groan, roar, swipe, hiss, spit, pickup, horn, alarm, ui
     };
 })();

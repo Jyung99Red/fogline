@@ -21,7 +21,7 @@
 // world; score(view) a round is over; notice(text); closed(why) the room is
 // gone for this machine.
 const Room = (() => {
-    const PROTOCOL = 1;
+    const PROTOCOL = 2;
     const C = () => gameConfig;
     const clock = () => performance.now() / 1000;
     const HUMAN = 'human';

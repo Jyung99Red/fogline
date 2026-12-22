@@ -1,32 +1,25 @@
-// A first-person view model: arms and the held gun drawn in their own
-// small scene over the world (so they never clip into walls), posed every
-// frame from a WeaponAnim pose, with its own muzzle flash and light.
+// The first-person view model: blocky arms and the held gun drawn in their
+// own small scene over the world (they never clip into walls), posed every
+// frame from the same WeaponAnim pose the figures use, with a muzzle flash
+// and its light. A scope hides it: the screen shows the scope instead.
 //
-// Reusable: give it a three.js renderer and a gun factory
-// `makeGun(type, mods)` returning an Object3D laid along +x with the grip
-// at the origin. A child named 'mag' drops during reloads; a child named
-// 'muzzle' (or the gun's far end) places the flash.
+// create(renderer, { makeGun(type, mods) -> Guns.make's result, ... })
 const Viewmodel = (() => {
     function create(renderer, opts) {
-        const o = { fov: 58, sleeve: 0x3d8bff, skin: 0xe0b48a, scale: 0.55, base: { x: 0.19, y: -0.19, z: -0.4 }, ...opts };
+        const o = {
+            fov: 52, adsFov: 42, sleeve: 0x3d8bff, skin: 0xe0b48a, glove: 0x2a2d33,
+            pouch: [-0.17, -0.42, -0.22], pouchR: [0.22, -0.42, -0.16], throwBack: [-0.3, 0.05, -0.12], throwOut: [-0.1, 0.06, -0.62], ...opts
+        };
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(o.fov, 1, 0.01, 10);
-        scene.add(new THREE.HemisphereLight(0xc8d8ff, 0x3a3228, 1.5));
-        const sun = new THREE.DirectionalLight(0xfff4e0, 1.4); sun.position.set(-0.4, 1, 0.5); scene.add(sun);
+        scene.add(new THREE.HemisphereLight(0xd4e0ff, 0x4a4036, 1.9));
+        const sun = new THREE.DirectionalLight(0xfff4e0, 2.2); sun.position.set(-0.5, 1, 0.6); scene.add(sun);
         const flashLight = new THREE.PointLight(0xffb060, 0, 2.5, 2); scene.add(flashLight);
 
-        const root = new THREE.Group(); scene.add(root);
-        const pivot = new THREE.Group(); pivot.rotation.order = 'YXZ'; root.add(pivot);
-        const holder = new THREE.Group(); holder.rotation.y = Math.PI / 2; holder.scale.setScalar(o.scale); pivot.add(holder);
-        const sleeve = new THREE.MeshLambertMaterial({ color: o.sleeve }), skin = new THREE.MeshLambertMaterial({ color: o.skin });
-        const arm = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-        // Arms live in gun space (+x forward), so they follow every recoil and reload.
-        const right = new THREE.Group(); holder.add(right);
-        const rf = arm(0.42, 0.11, 0.11, sleeve); rf.position.set(-0.22, -0.13, 0.08); rf.rotation.set(0, 0.35, 0.35); right.add(rf);
-        const rh = arm(0.1, 0.1, 0.1, skin); rh.position.set(0.0, -0.06, 0.02); right.add(rh);
-        const left = new THREE.Group(); holder.add(left);
-        const lf = arm(0.46, 0.11, 0.11, sleeve); lf.position.set(0.12, -0.15, -0.2); lf.rotation.set(0, -0.7, 0.3); left.add(lf);
-        const lh = arm(0.1, 0.1, 0.1, skin); lh.position.set(0.34, -0.07, -0.03); left.add(lh);
+        const unit = new THREE.BoxGeometry(1, 1, 1);
+        const sleeve = new THREE.MeshLambertMaterial({ color: o.sleeve }), glove = new THREE.MeshLambertMaterial({ color: o.glove });
+        const arm = () => { const a = { fore: new THREE.Mesh(unit, sleeve), cuff: new THREE.Mesh(unit, glove), hand: new THREE.Mesh(unit, glove) }; scene.add(a.fore, a.cuff, a.hand); return a; };
+        const L = arm(), R = arm();
 
         const flashTex = (() => {
             const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -40,49 +33,61 @@ const Viewmodel = (() => {
         const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTex, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false }));
         flash.visible = false; scene.add(flash);
 
-        let gun = null, mag = null, magY = 0, muzzle = new THREE.Vector3(), key = '', flashT = 0, visible = true, lowered = 0;
-        const tmp = new THREE.Vector3();
+        let rig = null, key = '', flashT = 0, visible = true, lowered = 0;
+        const V = () => new THREE.Vector3(), hip = V(), aim = V(), sight = V(), pos = V(), piv = V(), elbow = V(), a = V(), b = V(), mz = V(), rot = [0, 0, 0], q = new THREE.Quaternion();
 
         function setWeapon(type, mods = {}) {
-            const k = type + '|' + Object.values(mods).join();
+            const k = type + '|' + JSON.stringify(mods);
             if (k === key) return;
             key = k;
-            if (gun) holder.remove(gun);
-            gun = opts.makeGun(type, mods);
-            holder.add(gun);
-            mag = gun.getObjectByName('mag') || null; magY = mag ? mag.position.y : 0;
-            const m = gun.getObjectByName('muzzle');
-            if (m) muzzle.copy(m.position);
-            else { const box = new THREE.Box3().setFromObject(gun); muzzle.set(box.max.x, 0.02, 0); }
+            if (rig) scene.remove(rig.root);
+            rig = GunRig.create(opts.makeGun(type, mods), o);
+            scene.add(rig.root);
+            const D = rig.gun.data, s = rig.gun.anchors.sight || [0, 0.08, 0];
+            hip.fromArray(D.hip);
+            sight.set(s[0], s[1], s[2]);
+            if (s[3]) sight.add(rig.gun.bolt.position);
+            aim.set(-sight.x, -sight.y, -D.adsDist - sight.z);
         }
-        function setColors(sleeveColor, skinColor) { sleeve.color.setHex(sleeveColor); if (skinColor !== undefined) skin.color.setHex(skinColor); }
-        function fire() {
+        function setColors(sleeveColor) { sleeve.color.setHex(sleeveColor); }
+        // A shot; `look`: the gun's `flash` in gameConfig (its size).
+        function fire(look) {
             flashT = 0.045;
             flash.material.rotation = Math.random() * Math.PI;
-            const s = 0.16 + Math.random() * 0.08; flash.scale.set(s, s, s);
-            flashLight.intensity = 3;
+            flash.scale.setScalar((look ? look.size : 0.16) * (1.1 + Math.random() * 0.5));
+            flashLight.intensity = 3 * (look ? look.light : 1);
+        }
+        function placeArm(arm, hand, ex, ey, ez) {
+            elbow.set(ex, ey, ez).add(hand);
+            arm.hand.position.copy(hand); arm.hand.quaternion.copy(q); arm.hand.scale.set(0.056, 0.078, 0.1);
+            a.copy(elbow).sub(hand).normalize();
+            GunRig.stretch(arm.cuff, b.copy(hand).addScaledVector(a, 0.045), mz.copy(hand).addScaledVector(a, 0.1), 0.07);
+            GunRig.stretch(arm.fore, mz, elbow, 0.082);
         }
         // pose: a WeaponAnim pose. aspect: screen width / height.
         function update(pose, dt, aspect) {
-            if (camera.aspect !== aspect) { camera.aspect = aspect; camera.updateProjectionMatrix(); }
-            root.position.set(o.base.x + pose.side, o.base.y + pose.up, o.base.z + pose.back);
-            pivot.rotation.set(pose.pitch, -pose.yaw, pose.roll);
-            if (mag) { mag.position.y = magY - pose.mag * 0.25; mag.visible = pose.mag < 0.9; }
+            const fov = o.fov + (o.adsFov - o.fov) * pose.ads;
+            if (camera.aspect !== aspect || camera.fov !== fov) { camera.aspect = aspect; camera.fov = fov; camera.updateProjectionMatrix(); }
+            if (!rig) return;
+            // The gun turns about its grip at the hip and about the line of sight when aimed.
+            const h = 1 - pose.ads, r0 = rig.gun.data.hipRot;
+            pos.copy(hip).lerp(aim, pose.ads); piv.set(0, 0, 0).lerp(sight, pose.ads);
+            rot[0] = r0[0] * h; rot[1] = r0[1] * h; rot[2] = r0[2] * h;
+            rig.place(pose, pos, rot, piv);
+            rig.turn(q);
+            placeArm(R, rig.right, 0.09, -0.24, 0.24);
+            placeArm(L, rig.left, -0.12, -0.26, 0.2);
             lowered = pose.lower;
             flashT = Math.max(0, flashT - dt);
             flash.visible = flashT > 0;
-            if (flash.visible) {
-                tmp.copy(muzzle); tmp.x += 0.08;
-                holder.localToWorld(tmp);
-                flash.position.copy(tmp); flashLight.position.copy(tmp);
-            }
+            if (flash.visible) { rig.muzzle(flash.position); flash.position.z -= 0.03; flashLight.position.copy(flash.position); }
             flashLight.intensity = Math.max(0, flashLight.intensity - dt * 60);
         }
         // The muzzle in normalised screen coordinates (-1..1), to start effects there.
         function muzzleNdc() {
-            scene.updateMatrixWorld();
-            tmp.copy(muzzle); holder.localToWorld(tmp); tmp.project(camera);
-            return { x: tmp.x, y: tmp.y };
+            if (!rig || !visible) return { x: 0, y: -0.25 };
+            rig.muzzle(a).project(camera);
+            return { x: a.x, y: a.y };
         }
         function render() {
             if (!visible || lowered > 0.98) return;

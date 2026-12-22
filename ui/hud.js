@@ -19,7 +19,7 @@ const Hud = (() => {
             armor: document.querySelector('.bar.armor i'), armorWrap: document.querySelector('.bar.armor'), buffs: $('buffs'), noise: $('noise-ind'), noiseBar: document.querySelector('#noise-ind .meter i'), noiseText: document.querySelector('#noise-ind em'),
             wName: $('wpn-name'), wMods: $('wpn-mods'), ammoCur: $('ammo-cur'), ammoMax: $('ammo-max'), ammoMags: $('ammo-mags'), alt: $('wpn-alt'),
             prompt: $('prompt'), pick: $('btn-pick'), cross: $('crosshair'), xh: $('xh'), reloadRing: document.querySelector('#xh-reload circle.p'), hm: document.querySelector('#crosshair .hm'),
-            vignette: $('vignette'), hurt: $('hurtflash'), toast: $('toast'), lockHint: $('lock-hint')
+            vignette: $('vignette'), hurt: $('hurtflash'), toast: $('toast'), lockHint: $('lock-hint'), nades: $('wpn-nades'), scope: $('scope'), btnFrag: $('btn-frag'), btnSmoke: $('btn-smoke')
         };
         els.xh.innerHTML = Settings.crosshairHtml();
         els.reloadRing.style.strokeDasharray = `${RING}`;
@@ -94,10 +94,10 @@ const Hud = (() => {
     }
     function ping(x, z, kind) { pings.push({ x, z, kind, t: kind === 'supply' ? 6 : 1.6 }); }
 
-    const PING = { step: '#ffa040', shot: '#ff4040', shotQuiet: '#ff9a9a', zstep: '#9cff6a', groan: '#7cff4a', blast: '#ff9a40', supply: '#ffe066' };
+    const PING = { step: '#ffa040', shot: '#ff4040', shotQuiet: '#ff9a9a', zstep: '#9cff6a', groan: '#7cff4a', blast: '#ff9a40', supply: '#ffe066', pop: '#c8d4e0' };
 
     // Per frame. `v`: the soldier the screen follows, `me` the local one.
-    // view: { fps, yaw, fov (vertical, radians), round (online: '1/3', else null) }.
+    // view: { fps, yaw, fov (vertical, radians), scoped (looking through a scope), round (online: '1/3', else null) }.
     function update(dt, w, v, me, visibleIds, view) {
         frame++;
         const u = me;
@@ -132,6 +132,12 @@ const Hud = (() => {
         const key = Input.touch ? '' : u.cur === 0 ? '[2] ' : '[1] ';
         text(els.alt, 'alt', other ? `${key}${other.s.short} ${other.ammo}${Weapons.reserve(u, other) === Infinity ? '' : ' / ' + Weapons.reserve(u, other)}` : '主武器：空（地上捡）');
 
+        // Grenades left.
+        const N = C().nades, nk = Input.touch ? ['', ''] : ['[G] ', '[T] '];
+        const nd = Nades.KINDS.map((k, i) => `<span class="${u.nades[k] > 0 ? '' : 'none'}">${nk[i]}${N[k].short} <b>${u.nades[k]}</b></span>`).join('');
+        if (cache.nd !== nd) { cache.nd = nd; els.nades.innerHTML = nd; }
+        Nades.KINDS.forEach((k, i) => { const b = i ? els.btnSmoke : els.btnFrag, t = `${N[k].short.slice(-2)}|${u.nades[k]}`; if (cache['b' + k] !== t) { cache['b' + k] = t; b.innerHTML = `${N[k].short}<em>${u.nades[k]}</em>`; b.classList.toggle('none', !(u.nades[k] > 0)); } });
+
         // Pick-up prompt.
         const p = u.alive ? Sim.nearestInteract(w, u) : null;
         const pt = p ? `${Input.touch ? '' : '[E] '}拾取 ${Sim.pickupLabel(p)}${p.kind === 'weapon' ? (u.weapons[0] ? '（替换主武器）' : '（主武器）') : p.kind === 'mod' ? (wpn.mods[p.slot] === p.mod ? `（${s.short} 升到 +${Math.min(Weapons.MAX_LEVEL, Weapons.level(wpn, p.slot) + (p.level || 1))}）` : `（装到 ${s.short} · ${C().modSlots[p.slot]}）`) : ''}` : '';
@@ -159,6 +165,10 @@ const Hud = (() => {
                 ['击杀', W.kills], ['得分', W.score]
             ];
         }
+        else if (w.range) {
+            const r = Range.report(w);
+            cells = [['命中率', r.shots ? `${Math.round(r.accuracy * 100)}%` : '—'], ['每秒伤害', r.dps ? Math.round(r.dps) : '—', 'main'], ['总伤害', Math.round(r.damage)], ['击倒', r.downs]];
+        }
         const top = cells.map(([k, v, c]) => `<div class="cell ${c || ''}"><small>${k}</small><b>${v}</b></div>`).join('');
         if (cache.top !== top) { cache.top = top; els.top.innerHTML = top; }
 
@@ -171,6 +181,7 @@ const Hud = (() => {
         if (toastT <= 0) style(els.toast, 'toast', 'opacity', '0'); else cache.toastopacity = '';
         announceT -= dt;
         if (announceT <= 0) style(els.announce, 'ann', 'opacity', '0'); else cache.annopacity = '';
+        els.scope.hidden = !(view.fps && view.scoped && u.alive);
         els.lockHint.hidden = !(view.fps && !Input.touch && !Input.locked && u.alive);
 
         crosshair(dt, u, view);
@@ -185,7 +196,7 @@ const Hud = (() => {
         const touchTop = Input.touch && !view.fps, on = u.alive && (!touchTop || wpn.reloadT > 0);
         els.cross.style.display = on ? 'block' : 'none';
         if (!on) return;
-        const spread = s.spread + s.moveSpread * Math.min(1, u.speedNow / C().unit.runSpeed) + wpn.bloom;
+        const spread = Weapons.spread(u, wpn);
         let x, y, gap;
         if (view.fps) {
             x = innerWidth / 2; y = innerHeight / 2;
@@ -198,13 +209,13 @@ const Hud = (() => {
             gap = (d * Math.tan(spread)) / WorldView.metresPerPixel();
         }
         els.cross.style.transform = `translate(${x}px, ${y}px)`;
-        els.cross.classList.toggle('ringonly', touchTop);
+        els.cross.classList.toggle('ringonly', touchTop || !!view.scoped);
         els.xh.style.setProperty('--gap', `${Math.max(4, Math.min(80, gap))}px`);
         const reloading = wpn.reloadT > 0;
         els.cross.classList.toggle('reloading', reloading);
         if (reloading) {
             // Shell by shell: the ring shows how full the gun is; otherwise the time left.
-            const done = s.shell ? (wpn.ammo + (wpn.reloadStage === 'shell' ? 1 - wpn.reloadT / s.reload : 0)) / s.mag : 1 - wpn.reloadT / s.reload;
+            const done = s.shell ? (wpn.ammo + (wpn.reloadStage === 'shell' ? 1 - wpn.reloadT / s.reload : 0)) / s.mag : 1 - wpn.reloadT / (wpn.reloadDur || s.reload);
             els.reloadRing.style.strokeDashoffset = `${RING * (1 - M.clamp(done, 0, 1))}`;
         }
         hmT = Math.max(0, hmT - dt);

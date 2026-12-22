@@ -12,13 +12,18 @@ const App = (() => {
     let cmd = { ...Sim.IDLE }, frozen = false, viewMode = 'top', demoT = 0;
     // An online round: { role: 'host' | 'guest', room, setup, sync (guest), outbox (guest inputs), inbox (guest events), shownCd, score }
     let online = null;
-    const pending = { reload: false, swap: false, interact: false };
-    const MODE_NAME = { ffa: '4人乱斗', duo: '2v2 组队', zombie: '僵尸围城' };
+    // Presses since the last step: each goes into one step's input.
+    const NONE = { reload: false, swap: false, interact: false, look: false, nade: '', nadeD: 0 }, pending = { ...NONE };
+    const MODE_NAME = { ffa: '4人乱斗', duo: '2v2 组队', zombie: '僵尸围城', range: '训练场' };
     const clockNow = () => performance.now() / 1000;
 
     function start() {
         WorldView.init($('game'));
-        Figures.init(WorldView.scene);
+        // Hands on a gun are heard: your own, and other soldiers' close by, seen or not.
+        Figures.init(WorldView.scene, (u, sound, db) => {
+            const local = u.id === localId && state === 'play';
+            Sfx.foley(sound, db, local, u.x, u.z);
+        });
         Fx.init(WorldView.scene);
         Settings.init();
         Hud.init();
@@ -82,7 +87,7 @@ const App = (() => {
         hitstop = slowmo = 0; spectating = false; resultShown = false; resultTimer = 0;
         passed.clear(); // bullet ids start over in a new world
         recap.clear();
-        Sfx.cancelReload();
+        Object.assign(pending, NONE);
     }
     // Into play: the HUD instead of the menu, the chosen view.
     function enterPlay() {
@@ -103,7 +108,8 @@ const App = (() => {
         prepareWorld();
         enterPlay();
         const map = C().maps[world.mapId].name;
-        if (world.mode === 'zombie') Hud.announce(MODE_NAME.zombie, `${map} · 僵尸循声而来 · 枪声会引来更多`, 3);
+        if (world.mode === 'range') Hud.announce(MODE_NAME.range, Input.touch ? '地上的枪和配件随便拿 · 弹匣和手雷用不完' : '地上的枪和配件随便拿 · 弹匣和手雷用不完 · 右键瞄准 · G/T 投掷', 3.5);
+        else if (world.mode === 'zombie') Hud.announce(MODE_NAME.zombie, `${map} · 僵尸循声而来 · 枪声会引来更多`, 3);
         else Hud.announce(MODE_NAME[world.mode], `${map} · ` + (world.mode === 'duo' ? '与队友配合 · 消灭对面两人' : '开局只有手枪 · 搜枪搜子弹 · 注意脚步声'), 3);
     }
     function aimFpsAtLocal() { const me = world && unit(localId); if (me) WorldView.fps.set(me.aim, -0.05); }
@@ -208,18 +214,22 @@ const App = (() => {
         updateScore();
     }
 
+    // This frame's input with the presses still to be handed over.
+    function pressed() {
+        const p = pending;
+        return { ...cmd, reload: cmd.reload || p.reload, swap: cmd.swap || p.swap, interact: cmd.interact || p.interact, look: p.look, nade: p.nade, nadeD: p.nadeD };
+    }
     function stepFn(dt) {
-        const inp = { ...cmd, reload: cmd.reload || pending.reload, swap: cmd.swap || pending.swap, interact: cmd.interact || pending.interact };
-        pending.reload = pending.swap = pending.interact = false;
+        const inp = pressed();
+        Object.assign(pending, NONE);
         const inputs = { [localId]: inp };
         if (online?.role === 'host') for (const id of online.room.remoteUnits()) { const r = online.room.takeInput(id); if (r) inputs[id] = r; }
         Sim.step(world, dt, inputs);
     }
     // A guest's step: its own soldier moves now; the input goes to the host.
     function guestStep(dt) {
-        const inp = { ...cmd, reload: cmd.reload || pending.reload, swap: cmd.swap || pending.swap, interact: cmd.interact || pending.interact };
-        const packed = online.sync.step(dt, inp);
-        if (packed) { online.outbox.push(packed); pending.reload = pending.swap = pending.interact = false; }
+        const packed = online.sync.step(dt, pressed());
+        if (packed) { online.outbox.push(packed); Object.assign(pending, NONE); }
     }
 
     // ---- who the screen shows ----
@@ -257,6 +267,9 @@ const App = (() => {
     const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const teamHex = team => '#' + (C().teamColors[team] || 0xffffff).toString(16).padStart(6, '0');
 
+    // What did it, in a word: a gun, or a grenade.
+    const weaponName = id => (id === 'frag' ? C().nades.frag.short : C().weapons[id]?.short || '');
+
     // ---- the death recap: damage taken, by whom ----
     // rows: key -> { label, color, weapons: Set, hits, hp, armor, killer }
     const recap = {
@@ -267,7 +280,7 @@ const App = (() => {
             const src = unit(e.src);
             let key, label, color, weapon;
             if (e.how === 'zone') { key = 'zone'; label = '毒圈'; color = '#ff4d5a'; }
-            else if (src && src.kind === 'soldier') { key = 's' + src.id; label = src.name; color = teamHex(src.team); weapon = C().weapons[e.weapon]?.short; }
+            else if (src && src.kind === 'soldier') { key = 's' + src.id; label = src.name; color = teamHex(src.team); weapon = weaponName(e.weapon); }
             else if (src && src.kind === 'zombie') { key = 'z' + src.ztype; label = C().zombies[src.ztype]?.name || '僵尸'; color = '#8cff5a'; weapon = e.how === 'blast' ? '爆炸' : e.how === 'acid' ? '酸液' : e.how === 'charge' ? '冲撞' : '抓挠'; }
             else if (e.how === 'blast') { key = 'blast'; label = '爆炸'; color = '#ff9a40'; }
             else { key = 'other'; label = '未知'; color = '#8c959e'; }
@@ -304,8 +317,9 @@ const App = (() => {
             switch (e.t) {
                 case 'shot': {
                     const local = e.id === localId && state === 'play', vis = visible(e.id);
-                    Fx.shot(e, vis, local && fps, fps ? 1 : C().camera.figureScale);
-                    Figures.fire(e.id, Math.min(2.2, e.kick / 0.07));
+                    // (a pump or a bolt throws the case as it is worked)
+                    Fx.shot(e, vis, local && fps, fps ? 1 : C().camera.figureScale, vis ? Figures.muzzle(e.id, muzzleAt) : null, !C().weapons[e.weapon]?.cycle);
+                    Figures.fire(e.id, e.weapon);
                     const d = Math.hypot(e.x - v.x, e.z - v.z);
                     if (local || d < (e.suppressed ? 12 : 42)) {
                         // Your own gun also ticks when its magazine is nearly empty.
@@ -314,7 +328,7 @@ const App = (() => {
                     }
                     if (local) {
                         if (fps) {
-                            WorldView.viewmodel.fire(); WorldView.addTrauma(e.shake * 0.5);
+                            WorldView.viewmodel.fire(C().weapons[e.weapon]?.flash); WorldView.addTrauma(e.shake * 0.5);
                             // The bullets leave the barrel you see, then settle on their true line.
                             Fx.tagBullets(e.first, e.count, e.x, e.z, WorldView.fpsMuzzleWorld(), trailY);
                         } else if (!Input.touch) { WorldView.addTrauma(e.shake); WorldView.kick(Math.cos(e.aim), Math.sin(e.aim), e.kick * 2.2); }
@@ -327,7 +341,8 @@ const App = (() => {
                     const show = mine || visible(e.id) || e.id === viewId;
                     if (e.how === 'zone') { if (e.id === localId) Hud.damageFrom(0, 0); }
                     else if (show) {
-                        if (e.kind === 'zombie') {
+                        if (unit(e.id)?.dummy) { Fx.chips(e.x, e.z, e.dx, e.dz); Sfx.impact(e.x, e.z, true); }
+                        else if (e.kind === 'zombie') {
                             Fx.blood(e.x, e.z, e.dx, e.dz, e.dmg, e.ztype === 'bloater' ? Fx.GREEN : Fx.BLOOD, e.how === 'blast' ? 1.3 : 1);
                             Sfx.flesh(e.x, e.z, e.dmg > 20, e.killed);
                         } else if (e.armor) { Fx.armorSpark(e.x, e.z, e.dx, e.dz); Sfx.armor(e.x, e.z); }
@@ -358,10 +373,11 @@ const App = (() => {
                         if (e.killer === localId && !online) { hitstop = Math.max(hitstop, e.ztype === 'brute' || gib && e.overkill > 40 ? F.hitstopHeavy : F.hitstopKill); shake(e.ztype === 'brute' ? 0.5 : F.shakeKill); }
                     } else {
                         Figures.die(e.id, e, false);
-                        Fx.bodyPool(e.x, e.z, 1.2);
                         const victim = unit(e.id), killer = unit(e.killer);
-                        const name = u => u ? `<b style="color:${teamHex(u.team)}">${esc(u.name)}</b>` : '';
-                        const how = e.how === 'zone' ? '毒圈' : e.how === 'blast' ? '爆炸' : C().weapons[e.weapon]?.short || '';
+                        if (victim?.dummy) { if (e.killer === localId) { hitstop = F.hitstopKill; shake(0.15); } break; }
+                        Fx.bodyPool(e.x, e.z, 1.2);
+                        const name = u => u ? `<b style="color:${teamHex(u.team)}">${esc(u.name || C().zombies[u.ztype]?.name || '')}</b>` : '';
+                        const how = e.how === 'zone' ? '毒圈' : weaponName(e.weapon) || (e.how === 'blast' ? '爆炸' : '');
                         Hud.killfeed(killer && killer !== victim ? `${name(killer)} <i>${how}</i> ${name(victim)}` : `${name(victim)} <i>${how || '阵亡'}</i>`);
                         if (e.killer === localId && state === 'play') { if (!online) hitstop = F.hitstopHeavy; shake(0.3); Hud.announce('击杀', victim ? victim.name : '', 1.2); }
                         if (e.id === localId && state === 'play') onLocalDeath();
@@ -389,26 +405,15 @@ const App = (() => {
                     Hud.heard(x, z, e.kind);
                     break;
                 }
+                case 'throwing': break; // (the hands show and sound it)
+                case 'throw': if (e.id === localId && state === 'play' && me) { const left = me.nades[e.n.kind]; if (world.mode !== 'range') Hud.toast(`${C().nades[e.n.kind].name} · 剩 ${left}`); } break;
+                case 'clink': Sfx.clink(e.x, e.z, e.v); break;
+                case 'smoke': Sfx.smoke(e.x, e.z); Fx.dust(e.x, e.z, 1); break;
                 case 'pickup':
                     if (e.id === localId && state === 'play') { Sfx.pickup(); Hud.toast(`+ ${e.label}`); Fx.sparkle(e.x, e.z, 0xffe080); }
                     break;
-                case 'reload': {
-                    Figures.reload(e.id, e.time, !!e.shell);
-                    const u = unit(e.id);
-                    if (e.id === localId && !e.shell && u) Sfx.reload(u.weapons[u.cur].s.sound, e.time);
-                    break;
-                }
-                case 'shell': Figures.insert(e.id); if (e.id === localId) Sfx.shell(); break;
-                case 'reloaded': {
-                    Figures.finishReload(e.id);
-                    const u = unit(e.id);
-                    // A shell-by-shell reload ends with a pump, unless a shot cut it (the shot racks it).
-                    if (e.id === localId && u && u.weapons[u.cur].s.shell && !e.cut) Sfx.pump();
-                    break;
-                }
-                case 'swap': Figures.draw(e.id, e.time || C().unit.swapTime); if (e.id === localId) Sfx.draw(); break;
+                // (reloads, shells, swaps, pumps: the figures show and sound them from what the hands are doing)
                 case 'empty':
-                    Figures.empty(e.id);
                     if (e.id === localId) { Sfx.dry(); if (e.dry && state === 'play') Hud.toast('没有弹药 · 去捡子弹'); }
                     break;
                 case 'zoneShrink': if (state === 'play') { Hud.announce('安全区开始收缩', '尽快进入白圈内', 2.4); Sfx.alarm(); } break;
@@ -416,7 +421,7 @@ const App = (() => {
                 case 'waveClear': Hud.announce('本波清除', '补给已投放到附近（含弹药）', 2.4); break;
                 case 'supply': Hud.ping(e.x, e.z, 'supply'); Fx.sparkle(e.x, e.z, 0xffe066); break;
                 case 'explosion': {
-                    Fx.explosion(e.x, e.z, e.radius, world.mode === 'zombie');
+                    Fx.explosion(e.x, e.z, e.radius, world.mode === 'zombie' && !e.nid); // (a bloater bursts green)
                     Sfx.explosion(e.x, e.z);
                     shake(M.clamp(1 - Math.hypot(e.x - v.x, e.z - v.z) / 16, 0, 0.9));
                     if (!online) hitstop = Math.max(hitstop, 0.05);
@@ -441,6 +446,7 @@ const App = (() => {
         myHits.clear();
     }
     const myHits = new Map();
+    const muzzleAt = new THREE.Vector3();
     const spot = { x: 0, z: 0, r: 0.3, alive: true, inBush: false };
     // What a footstep at (x, z) lands on.
     function surface(x, z) {
@@ -464,7 +470,6 @@ const App = (() => {
 
     function onLocalDeath() {
         if (!online) slowmo = 1.2;
-        Sfx.cancelReload();
         WorldView.addTrauma(Input.touch ? 0.3 : 0.6);
         Input.unlock();
         if (world.mode === 'zombie') return;
@@ -509,7 +514,16 @@ const App = (() => {
         Input.release();
     }
 
+    // A grenade key let go: thrown, or a word when there is none left.
+    function throwPress(me, ed) {
+        if (me && me.alive && !(me.nades[ed.nade] > 0)) { Hud.toast(`没有${C().nades[ed.nade].name}了`); return; }
+        pending.nade = ed.nade; pending.nadeD = ed.nadeD;
+    }
+
     // ---- the frame ----
+    // Degrees the first-person view turned this frame [left, up], and the zoom of its last frame.
+    const turn = [0, 0];
+    let lastZoom = 1;
     function frame(now) {
         requestAnimationFrame(frame);
         const dt = Math.min(0.1, Math.max(0, (now - last) / 1000) || 0);
@@ -517,6 +531,7 @@ const App = (() => {
         if (!world) return;
         const me = unit(localId), rig = WorldView.fps;
         let simDt = 0;
+        turn[0] = turn[1] = 0;
         // Online the world never pauses: the pause screen only stops your own input.
         if ((!paused || online) && !frozen) {
             if (state === 'play') {
@@ -524,11 +539,13 @@ const App = (() => {
                 const L = Input.takeLook();
                 if (fpsNow() && !paused) {
                     const F = C().fps, ms = F.mouseLook * Settings.get('mouseSens'), ts = F.touchLook * Settings.get('touchSens');
-                    rig.look(L.mx * ms + L.tx * ts, -(L.my * ms + L.ty * ts));
+                    // Slower through the sights, as everything on the screen is larger.
+                    const k = 1 / lastZoom, dx = (L.mx * ms + L.tx * ts) * k, dy = -(L.my * ms + L.ty * ts) * k;
+                    rig.look(dx, dy); turn[0] = -dx / M.DEG; turn[1] = dy / M.DEG;
                 }
                 cmd = me && me.alive && !resultShown && !paused && !scoreShown() ? Input.command(me, rig, dt, world) : { ...Sim.IDLE, aim: me ? me.aim : null };
                 const ed = Input.takeEdges();
-                if (!paused) { pending.reload ||= ed.reload; pending.swap ||= ed.swap; pending.interact ||= ed.interact; }
+                if (!paused) { pending.reload ||= ed.reload; pending.swap ||= ed.swap; pending.interact ||= ed.interact; pending.look ||= ed.look; if (ed.nade) throwPress(me, ed); }
             }
             simDt = dt;
             if (!online) {
@@ -558,20 +575,28 @@ const App = (() => {
         // Who and what may be drawn.
         const visible = u => u.team === team || (u.kind === 'soldier' && !u.alive) || seen.has(u.id);
         const alpha = loop.alpha();
-        Figures.update(world, alpha, simDt, visible, state === 'play' ? localId : -1, { fps, camera: WorldView.camera, hideId: fps ? localId : -1, scale: C().camera.figureScale });
+        Figures.update(world, alpha, simDt, visible, state === 'play' ? localId : -1, { fps, camera: WorldView.camera, hideId: fps ? localId : -1, scale: C().camera.figureScale, turn });
         const viewers = world.units.filter(u => u.kind === 'soldier' && u.alive && u.team === team).slice(0, 2)
             .map(u => ({ unit: u, x: M.lerp(u.px, u.x, alpha), z: M.lerp(u.pz, u.z, alpha), aim: u.id === localId && state === 'play' && cmd.aim !== null ? cmd.aim : u.aim }));
         WorldView.renderVision(world, viewers);
-        Fx.update(world, alpha, dt, simDt, team);
+        // Spots the team sees now (its soldiers' cones), for the pick-ups and grenades on the floor.
+        const eyes = world.units.filter(u => u.kind === 'soldier' && u.alive && u.team === team);
+        const canSee = (x, z) => { spot.x = x; spot.z = z; return eyes.some(e => Perception.sees(world, e, spot)); };
+        Fx.update(world, alpha, dt, simDt, team, { canSee, scale: C().camera.figureScale, fps });
         // From above, a ring round you as far as your footsteps carry.
         const ringOn = state === 'play' && !fps && me && me.alive && v === me;
         Fx.selfRing(me ? M.lerp(me.px, me.x, alpha) : 0, me ? M.lerp(me.pz, me.z, alpha) : 0, ringOn ? Sim.stepLoudness(me.speedNow) * C().hearing.stepRange : null, dt);
         const fx = M.lerp(v.px, v.x, alpha), fz = M.lerp(v.pz, v.z, alpha);
+        let fov = C().fps.fov * M.DEG, scoped = false;
         if (fps) {
             // The eye, its kick and the view model all follow the local figure's weapon pose.
-            const pose = Figures.anim(localId)?.pose, speed01 = me.speedNow / C().unit.runSpeed;
-            WorldView.updateFps(fx, fz, dt, speed01, pose ? { pitch: pose.camPitch, yaw: pose.camYaw } : null);
-            const vm = WorldView.viewmodel, wpn = me.weapons[me.cur];
+            const pose = Figures.pose(localId), speed01 = me.speedNow / C().unit.runSpeed;
+            const vm = WorldView.viewmodel, wpn = me.weapons[me.cur], A = C().weapons[wpn.type].aim, long = wpn.mods.optic === 'scope';
+            lastZoom = M.lerp(1, long ? Math.max(A.zoom, C().ads.scopeZoom) : A.zoom, me.ads);
+            fov = WorldView.updateFps(fx, fz, dt, speed01, pose ? { pitch: pose.camPitch, yaw: pose.camYaw } : null, lastZoom);
+            // Through a scope the screen is the scope: the gun is out of the picture.
+            scoped = (long || !!A.scope) && me.ads > 0.86;
+            vm.visible = !scoped;
             vm.setWeapon(wpn.type, wpn.mods);
             vm.setColors(C().teamColors[me.team]);
             if (pose) vm.update(pose, dt, innerWidth / innerHeight);
@@ -590,11 +615,11 @@ const App = (() => {
             const len = Math.min(s.range * C().touch.aimLine, GameMap.raycast(world.map, fx, fz, Math.cos(aim), Math.sin(aim), s.range, GameMap.shotBlock));
             WorldView.setAimLine(fx, fz, aim, len, Input.aiming, !!Input.autoTarget);
         } else WorldView.setAimLine(0, 0, 0, 0);
-        // Spots the team sees now (its soldiers' cones), for the pick-ups on the floor.
-        const eyes = world.units.filter(u => u.kind === 'soldier' && u.alive && u.team === team);
-        const canSee = (x, z) => { spot.x = x; spot.z = z; return eyes.some(e => Perception.sees(world, e, spot)); };
+        // A grenade in hand: where it will go.
+        const nd = state === 'play' && me && me.alive && v === me ? Input.nade : null;
+        WorldView.setThrow(world.map, fx, fz, nd ? nd.aim : 0, nd ? nd.d : 0, nd ? nd.kind : null);
         WorldView.render(world, dt, canSee, team);
-        if (state === 'play' && me) Hud.update(dt, world, v, me, seen, { fps, yaw: rig.yaw, fov: C().fps.fov * M.DEG, round: online ? `${online.setup.round + 1}/${online.setup.rounds}` : null });
+        if (state === 'play' && me) Hud.update(dt, world, v, me, seen, { fps, yaw: rig.yaw, fov, scoped, round: online ? `${online.setup.round + 1}/${online.setup.rounds}` : null });
     }
 
     // For the browser console: App.debug.world, App.debug.autopilot() lets a bot play you.

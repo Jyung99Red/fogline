@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs'), vm = require('vm'), path = require('path');
 
 const FILES = ['game_config.js', 'core/math.js', 'core/loop.js', 'core/map.js', 'core/weapons.js', 'core/perception.js',
-    'core/zone.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/match.js', 'core/netsync.js', 'net/link.js', 'net/room.js'];
+    'core/zone.js', 'core/nades.js', 'core/range.js', 'core/bot.js', 'core/zombies.js', 'core/sim.js', 'core/match.js', 'core/netsync.js', 'net/link.js', 'net/room.js'];
 function load() {
     // The rooms' own clock (timeouts, heartbeats) is not run here.
     const ctx = vm.createContext({ console, Math, Date, JSON, setTimeout, setInterval: () => 0, clearInterval: () => {} });
@@ -164,6 +164,38 @@ function hub() {
     }
     return { make, flush, rooms };
 }
+
+test('a guest sees a grenade thrown, the smoke it leaves and whoever is aiming, and its own throw reaches the host', () => {
+    const opts = { mode: 'duo', map: 'small', seed: 7, difficulty: 'normal', players: PLAYERS };
+    const host = Sim.create({ ...opts, localSlot: 0 }), mirror = Sim.create({ ...opts, localSlot: 1 });
+    const sync = NetSync.guest(mirror, mirror.localId), q = NetSync.inputs();
+    const a = host.units[0], me = host.units[1];
+    for (const u of host.units) { u.isBot = false; u.brain = null; }
+    let rev = -1, events = [], flying = false;
+    const step = (hostInput, mine) => {
+        const packed = sync.step(STEP, { ...Sim.IDLE, ...mine });
+        if (packed) q.push(me.id, [wire(packed)]);
+        Sim.step(host, STEP, { [a.id]: { ...Sim.IDLE, ...hostInput }, [me.id]: q.take(me.id) || Sim.IDLE });
+        const s = NetSync.snapshot(host, rev); rev = host.pickupRev;
+        const ev = wire(host.events); host.events.length = 0;
+        events.push(...sync.receive(wire({ ...s, ev, go: true, ack: q.acked(me.id) }), host.time));
+        sync.frame(host.time);
+        flying = flying || mirror.nades.length > 0;
+    };
+    step({ nade: 'smoke', nadeD: 6 }, {});
+    for (let i = 0; i < 110; i++) step({ ads: true }, {});
+    assert.ok(flying, 'the grenade is in the air on the guest too');
+    assert.strictEqual(mirror.nades.length, 0, 'and gone once it went off');
+    same(mirror.smokes.map(s => s.id), host.smokes.map(s => s.id), 'the same cloud');
+    assert.strictEqual(mirror.smokes.length, 1);
+    assert.ok(mirror.byId.get(a.id).ads > 0.9, 'the host is seen aiming');
+    const before = me.nades.frag;
+    step({}, { nade: 'frag', nadeD: 5 });
+    for (let i = 0; i < 160; i++) step({}, {});
+    assert.strictEqual(me.nades.frag, before - 1, "the guest's throw happened on the host");
+    assert.strictEqual(mirror.byId.get(me.id).nades.frag, before - 1);
+    assert.ok(events.some(e => e.t === 'explosion'), 'and its blast came back');
+});
 
 test('rooms: guests join free slots, move, the host sets slots; a match starts the same round everywhere', async () => {
     const net = hub(), t = { now: 0 };

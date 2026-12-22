@@ -4,7 +4,7 @@
 // button is the room's). The gunsmith
 // keeps one set of attachments per gun: the pistol's are used in every
 // mode (PvP starts with the pistol only); the starred primary is carried
-// into zombie mode. Choices are kept in localStorage when the browser allows.
+// into zombie mode and the practice range. Choices are kept in localStorage when the browser allows.
 const Menu = (() => {
     const C = () => gameConfig;
     const $ = id => document.getElementById(id);
@@ -29,7 +29,7 @@ const Menu = (() => {
         onStart = opts.onStart;
         load();
         if (!GUNS().includes(st.tab)) st.tab = 'pistol';
-        if (!C().maps[st.map]) st.map = 'medium';
+        if (!C().maps[st.map] || C().maps[st.map].hidden) st.map = 'medium';
         if (!TABS.includes(st.open)) st.open = 'mode'; // (drawers could all be folded)
         document.querySelectorAll('#menu .mode').forEach(b => b.addEventListener('click', () => { st.mode = b.dataset.mode; save(); Sfx.unlock(); Sfx.ui(); render(); }));
         document.querySelectorAll('#diff button').forEach(b => b.addEventListener('click', () => { st.difficulty = b.dataset.v; save(); Sfx.unlock(); Sfx.ui(); render(); }));
@@ -67,7 +67,8 @@ const Menu = (() => {
             ['射程', ...rel(x => x.range), `${Math.round(s.range)}m`],
             ['弹匣', ...rel(x => x.mag), s.free ? `${s.mag} · 弹药无限` : `${s.mag}`],
             // A shell-by-shell gun is rated by a full reload from empty.
-            ['换弹', 1 - reloadTime(b) / 3.5, 1 - reloadTime(s) / 3.5, s.shell ? `逐发 ${s.reload.toFixed(2)}s` : `${s.reload.toFixed(1)}s`],
+            // (with rounds left / from empty)
+            ['换弹', 1 - reloadTime(b) / 3.5, 1 - reloadTime(s) / 3.5, s.shell ? `逐发 ${s.reload.toFixed(2)}s` : `${s.reload.toFixed(1)} / ${(s.reload * s.emptyK).toFixed(1)}s`],
             ['视野', vision(b), vision(s), `${Math.round(C().vision.range * s.visionRange)}m / ${Math.round(C().vision.fov * s.visionFov)}°`],
             ['隐蔽', 1.08 - b.noise / C().hearing.shotRange, 1.08 - s.noise / C().hearing.shotRange, `枪声 ${Math.round(s.noise)}m`]
         ];
@@ -77,14 +78,15 @@ const Menu = (() => {
         document.querySelectorAll('#menu .mode').forEach(b => b.classList.toggle('on', b.dataset.mode === st.mode));
         document.querySelectorAll('#diff button').forEach(b => b.classList.toggle('on', b.dataset.v === st.difficulty));
         document.querySelectorAll('#map button').forEach(b => b.classList.toggle('on', b.dataset.v === st.map));
-        $('diff-grp').style.visibility = st.mode === 'zombie' ? 'hidden' : ''; // ('' inherits: hidden with its tab)
+        $('diff-grp').style.visibility = st.mode === 'zombie' || st.mode === 'range' ? 'hidden' : ''; // ('' inherits: hidden with its tab)
+        $('map-grp').style.visibility = st.mode === 'range' ? 'hidden' : '';
         document.querySelectorAll('#menu .tab, #menu .pane').forEach(d => d.classList.toggle('open', d.dataset.dr === st.open));
         const lo = st.loadout, tab = st.tab;
         const mods = lo.mods[tab] || (lo.mods[tab] = {});
         const modList = t => Weapons.SLOTS.filter(k => lo.mods[t]?.[k]).map(k => Weapons.modShort(k, lo.mods[t][k])).join(' · ') || '无配件';
         // The tabs: what is chosen now.
         const pick = sel => document.querySelector(sel)?.textContent || '';
-        $('sum-mode').textContent = pick(`#menu .mode[data-mode="${st.mode}"] b`) + (st.mode === 'zombie' ? '' : ` · AI ${pick(`#diff button[data-v="${st.difficulty}"]`)}`) + ` · ${C().maps[st.map].name}`;
+        $('sum-mode').textContent = pick(`#menu .mode[data-mode="${st.mode}"] b`) + (st.mode === 'range' ? ' · 没有敌人' : (st.mode === 'zombie' ? '' : ` · AI ${pick(`#diff button[data-v="${st.difficulty}"]`)}`) + ` · ${C().maps[st.map].name}`);
         $('sum-smith').innerHTML = `<em>★</em>${C().weapons[lo.primary].short} <i>${modList(lo.primary)}</i><span>${C().weapons.pistol.short} <i>${modList('pistol')}</i></span>`;
         // The guns top to bottom: short name and class, and the attachments each one has.
         $('smith-guns').innerHTML = GUNS().map(t => {
@@ -99,7 +101,7 @@ const Menu = (() => {
         }));
         $('smith-note').textContent = tab === 'pistol'
             ? 'PvP 开局只有手枪，主武器在地图上捡 · 弹药无限'
-            : '★ 僵尸模式携带这把 · PvP 捡到的枪不套用这里的配件';
+            : '★ 僵尸模式和训练场携带这把 · PvP 捡到的枪不套用这里的配件';
         if (!focus || !mods[focus]) focus = Weapons.SLOTS.find(k => mods[k]) || null;
         $('smith-slots').innerHTML = Weapons.SLOTS.map(slot => {
             const opts = Object.entries(C().mods[slot]);

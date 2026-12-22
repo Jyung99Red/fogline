@@ -1,7 +1,7 @@
 // The game's sounds built as sample arrays, once, after the first tap:
 // every gun's report in layers (the supersonic snap, the muzzle blast, the
 // body and low thump, its action cycling), suppressed shots, rounds passing
-// and striking, footsteps by surface, hits, gun handling for reloads, an
+// and striking, footsteps by surface, hits, grenades knocking about, an
 // explosion, and two reverb impulse responses (open ground and a room).
 // Pure maths: no WebAudio and no DOM, so it runs in Node as well.
 // ui/sfx.js turns the arrays into AudioBuffers and mixes them.
@@ -114,7 +114,7 @@ const SfxSynth = (() => {
     // blast (mid band), the body (low noise), the thump (falling sine), a
     // little air after; `pre` and `drive` set how hard it is squashed.
     // `mech`: the action cycling as the shooter hears it, as [time, level,
-    // pitch] hits; `pump` racks a pump after the shot. `supHz`: the pitch of
+    // pitch] hits. `supHz`: the pitch of
     // the suppressed "thwip"; `supersonic` rounds keep a small crack.
     const GUNS = {
         pistol: {
@@ -132,15 +132,20 @@ const SfxSynth = (() => {
             body: 0.8, bodyHz: 950, bodyT: 0.042, thump: 1.1, thumpHz: 118, thumpTo: 46, thumpT: 0.06, air: 0.12, airT: 0.1, pre: 0.5, drive: 2.8,
             mech: { hits: [[0.014, 1, 1], [0.05, 0.7, 1.1]], ring: [1900, 3100, 4600, 6300], ringT: 0.02 }, supHz: 1050
         },
+        heavy: {
+            len: 0.5, snap: 0.9, supersonic: true, crack: 1.1, crackHz: 2400, crackT: 0.0015, blast: 1.15, blastHz: 1080, blastT: 0.013,
+            body: 0.95, bodyHz: 780, bodyT: 0.054, thump: 1.3, thumpHz: 104, thumpTo: 40, thumpT: 0.078, air: 0.13, airT: 0.12, pre: 0.5, drive: 3,
+            mech: { hits: [[0.016, 1.1, 0.82], [0.062, 0.9, 0.9]], ring: [1500, 2500, 3800, 5200], ringT: 0.024 }, supHz: 920
+        },
         shotgun: {
             len: 0.6, snap: 0.25, crack: 0.8, crackHz: 2500, crackT: 0.0016, blast: 1.15, blastHz: 900, blastQ: 0.6, blastT: 0.017,
             body: 1.05, bodyHz: 650, bodyT: 0.085, thump: 1.35, thumpHz: 96, thumpTo: 36, thumpT: 0.11, air: 0.16, airT: 0.18, pre: 0.45, drive: 3,
-            mech: { pump: [0.3, 0.44] }, supHz: 800
+            supHz: 800
         },
         marksman: {
             len: 0.6, snap: 1.3, supersonic: true, crack: 1.4, crackHz: 2700, crackT: 0.0016, blast: 1.15, blastHz: 1100, blastT: 0.014,
             body: 0.95, bodyHz: 820, bodyT: 0.065, thump: 1.35, thumpHz: 104, thumpTo: 40, thumpT: 0.095, air: 0.15, airT: 0.16, pre: 0.45, drive: 3,
-            mech: { hits: [[0.016, 1.1, 0.85], [0.06, 0.8, 0.95]], ring: [1600, 2700, 4000, 5600], ringT: 0.026 }, supHz: 950
+            supHz: 950
         }
     };
 
@@ -170,15 +175,9 @@ const SfxSynth = (() => {
         drive(gain(out, 0.5), 1.6);
         return finish(out, sr, 0.9);
     }
-    // The action cycling, as the shooter hears it (a pump gun racks its pump).
+    // The action cycling, as the shooter hears it (a pump or a bolt worked by hand has none).
     function action(p, sr) {
         const m = p.mech;
-        if (m.pump) {
-            const out = new Float32Array(Math.ceil((m.pump[1] + 0.2) * sr));
-            mix(out, handling(sr, 'pumpBack'), m.pump[0], sr, 0.9);
-            mix(out, handling(sr, 'pumpHome'), m.pump[1], sr, 1);
-            return finish(out, sr, 0.9);
-        }
         const out = new Float32Array(Math.ceil(0.16 * sr));
         for (const [at, amp, tone] of m.hits) {
             burst(out, sr, at, { type: 'hp', f: 2500, amp: amp * 0.6, attack: 0.0001, tau: 0.0015 });
@@ -327,32 +326,29 @@ const SfxSynth = (() => {
         return finish(drive(out, 1.5), sr, 0.9);
     }
 
-    // ---- gun handling ----
-    // 'magOut', 'magIn', 'boltBack', 'boltHome', 'slide' (a pistol slide
-    // going home), 'shellIn', 'pumpBack', 'pumpHome', 'dry' (the hammer on an
-    // empty chamber), 'draw' (a gun brought up).
-    function handling(sr, what) {
-        const out = new Float32Array(Math.ceil(0.3 * sr));
-        const click = (at, f, amp) => burst(out, sr, at, { type: 'hp', f, amp, attack: 0.0001, tau: 0.0012 });
-        const clack = (at, f, amp, tau = 0.012) => burst(out, sr, at, { type: 'bp', f, q: 1.4, amp, attack: 0.0003, tau });
-        const metal = (at, fs, amp, tau = 0.025) => ring(out, sr, at, fs.map(f => jit(f, 0.03)), [1, 0.6, 0.4, 0.25], tau, amp);
-        const slide = (at, dur, f, amp) => burst(out, sr, at, { type: 'bp', f, q: 0.9, amp, attack: dur * 0.4, tau: dur * 0.3, grain: 0.5 });
-        const knock = (at, f, amp, tau = 0.015) => burst(out, sr, at, { type: 'lp', f, amp, attack: 0.0008, tau });
-        switch (what) {
-            case 'magOut': click(0, 3000, 0.7); metal(0, [2100, 3400, 5200], 0.3); slide(0.01, 0.07, 1400, 0.45); break;
-            case 'magIn': slide(0, 0.05, 1200, 0.35); knock(0.045, 900, 0.9, 0.012); click(0.047, 2500, 1); metal(0.047, [1700, 2900, 4300], 0.45); break;
-            case 'boltBack': click(0, 2500, 0.6); slide(0, 0.06, 1800, 0.5); metal(0.05, [1500, 2600, 4100], 0.5); clack(0.05, 1300, 0.6); break;
-            case 'boltHome': clack(0, 1100, 1, 0.015); click(0, 2200, 0.9); metal(0, [1300, 2200, 3600, 5000], 0.6, 0.035); knock(0, 500, 0.6, 0.02); break;
-            case 'slide': slide(0, 0.03, 2200, 0.3); clack(0.03, 1500, 0.9); click(0.03, 3000, 0.8); metal(0.03, [2300, 3900, 5800], 0.5); break;
-            case 'shellIn': slide(0, 0.04, 1500, 0.35); clack(0.035, 900, 0.8); knock(0.035, 700, 0.6); break;
-            case 'pumpBack': slide(0, 0.08, 1100, 0.5); clack(0.075, 800, 0.8); metal(0.075, [1100, 1900, 3200], 0.45); break;
-            case 'pumpHome': slide(0, 0.05, 1300, 0.4); clack(0.05, 1000, 1, 0.015); click(0.05, 2600, 0.8); metal(0.05, [1250, 2100, 3500], 0.6, 0.03); break;
-            case 'dry': click(0, 3500, 1); metal(0, [3100, 4700, 6900], 0.35, 0.012); break;
-            case 'draw':
-                burst(out, sr, 0, { type: 'bp', f: 700, q: 0.5, amp: 0.3, attack: 0.04, tau: 0.04, grain: 0.6 });
-                slide(0, 0.12, 2500, 0.25); clack(0.12, 1400, 0.6); click(0.12, 2800, 0.5); metal(0.12, [1800, 3100], 0.3);
-                break;
-        }
+    // ---- hands (reloads, bolts and pumps are in ui/foley_synth.js) ----
+    // The hammer on an empty chamber.
+    function dry(sr) {
+        const out = new Float32Array(Math.ceil(0.12 * sr));
+        burst(out, sr, 0, { type: 'hp', f: 3500, amp: 1, attack: 0.0001, tau: 0.0012 });
+        ring(out, sr, 0, [jit(3100, 0.03), jit(4700, 0.03), jit(6900, 0.03)], [1, 0.6, 0.4], 0.012, 0.35);
+        return finish(out, sr, 0.85);
+    }
+    // A grenade knocking on the floor or a wall.
+    function clink(sr) {
+        const out = new Float32Array(Math.ceil(0.25 * sr));
+        burst(out, sr, 0, { type: 'lp', f: 1100, amp: 0.9, attack: 0.0005, tau: 0.012 });
+        burst(out, sr, 0, { type: 'hp', f: 2800, amp: 0.4, attack: 0.0001, tau: 0.0014 });
+        ring(out, sr, 0, [jit(1250, 0.05), jit(2350, 0.05), jit(3900, 0.05)], [1, 0.6, 0.35], 0.03, 0.6);
+        return finish(out, sr, 0.85);
+    }
+    // A smoke can going off: a dull pop, then gas rushing out and dying away.
+    function smokePop(sr) {
+        const out = new Float32Array(Math.ceil(2.6 * sr));
+        burst(out, sr, 0, { type: 'lp', f: 500, order: 2, amp: 1.4, attack: 0.001, tau: 0.03 });
+        burst(out, sr, 0, { type: 'bp', f: 1500, q: 0.8, amp: 0.7, attack: 0.0005, tau: 0.015 });
+        burst(out, sr, 0.02, { type: 'hp', f: 2600, amp: 0.4, attack: 0.08, tau: 0.6 });
+        burst(out, sr, 0.02, { type: 'bp', f: 900, q: 0.6, amp: 0.3, attack: 0.1, tau: 0.45 });
         return finish(out, sr, 0.85);
     }
 
@@ -394,7 +390,7 @@ const SfxSynth = (() => {
 
     return {
         GUNS, ROOMS, gunshot, suppressed, action, lowAmmo, casing, crackBy, whiz, impact, explosion,
-        step, flesh, plate, tick, hurt, handling, reverb,
+        step, flesh, plate, tick, hurt, dry, clink, smokePop, reverb,
         // The DSP itself, for anyone building more sounds.
         filter, burst, thump, ring, snap, drive, normalize, mix
     };

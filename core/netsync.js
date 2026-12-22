@@ -25,13 +25,16 @@ const NetSync = (() => {
     const clamp = (v, a, b) => Math.max(a, Math.min(b, num(v)));
 
     // ---- what is sent ----
-    const encodeWeapon = g => g && [g.type, g.mods, g.lv, g.ammo, r3(g.reloadT), r3(g.cd), g.reloadStage || '', r3(g.bloom), g.bonusTaken ? 1 : 0];
+    // [type, mods, lv, ammo, reloadT, cd, reloadStage, bloom, bonusTaken, reloadDur, reloadKind, loaded, tailT, cycT]
+    const encodeWeapon = g => g && [g.type, g.mods, g.lv, g.ammo, r3(g.reloadT), r3(g.cd), g.reloadStage || '', r3(g.bloom), g.bonusTaken ? 1 : 0,
+        r3(g.reloadDur), g.reloadKind === 'empty' ? 1 : 0, g.loaded ? 1 : 0, r3(g.tailT), r3(g.cycT)];
     function encodeUnit(u) {
         return {
             id: u.id, x: r3(u.x), z: r3(u.z), vx: r3(u.vx), vz: r3(u.vz), a: r3(u.aim), hp: r2(u.hp), ar: r2(u.armor), he: r2(u.heal),
             al: u.alive ? 1 : 0, c: u.cur, sw: r3(u.swapT), mg: r3(u.mags), sn: u.sneaking ? 1 : 0, ib: u.inBush ? 1 : 0, rv: r3(u.revealT),
             f: u.firing ? 1 : 0, k: u.stats.kills, d: r2(u.stats.damage), pl: u.place, s: [...(u.seen || [])], w: u.weapons.map(encodeWeapon),
-            b: u.isBot ? 1 : 0, lh: u.lastHitBy, dt: u.deathT ?? null
+            b: u.isBot ? 1 : 0, lh: u.lastHitBy, dt: u.deathT ?? null,
+            ad: r3(u.ads), th: r3(u.throwT), tk: u.throwKind, nd: [u.nades.frag, u.nades.smoke], lk: r3(u.lookT), lo: r3(u.lookOut)
         };
     }
     function encodePickup(p) {
@@ -51,7 +54,10 @@ const NetSync = (() => {
             time: r3(w.time), tick: w.tick, over: w.over, result: w.result,
             u: w.units.filter(u => u.kind === 'soldier').map(encodeUnit),
             zone: w.zone ? Object.fromEntries(ZONE_KEYS.map(k => [k, typeof w.zone[k] === 'number' ? r3(w.zone[k]) : w.zone[k]])) : null,
-            rev: w.pickupRev
+            rev: w.pickupRev,
+            // Clouds of smoke (they hide people, so everyone must have the same) and the grenades in the air.
+            sm: w.smokes.map(c => [c.id, r3(c.x), r3(c.z), r3(c.t)]),
+            nd: w.nades.map(n => [n.id, n.kind === 'smoke' ? 1 : 0, r3(n.x), r3(n.z), r3(n.y), r3(n.vx), r3(n.vz), r3(n.vy), r3(n.t), n.owner])
         };
         if (w.pickupRev !== sentRev) s.pk = w.pickups.map(encodePickup);
         return s;
@@ -62,7 +68,8 @@ const NetSync = (() => {
     function packInput(seq, inp) {
         return {
             s: seq, x: r3(inp.mx || 0), z: r3(inp.mz || 0), a: inp.aim === null || inp.aim === undefined ? null : r3(inp.aim),
-            f: inp.fire ? 1 : 0, n: inp.sneak ? 1 : 0, r: inp.reload ? 1 : 0, w: inp.swap ? 1 : 0, i: inp.interact ? 1 : 0
+            f: inp.fire ? 1 : 0, n: inp.sneak ? 1 : 0, r: inp.reload ? 1 : 0, w: inp.swap ? 1 : 0, i: inp.interact ? 1 : 0,
+            d: inp.ads ? 1 : 0, l: inp.look ? 1 : 0, g: Nades.KINDS.indexOf(inp.nade) + 1, gd: r2(inp.nadeD || 0)
         };
     }
     // ... and back, checked: whatever came over the wire.
@@ -70,7 +77,8 @@ const NetSync = (() => {
         const mx = clamp(p.x, -1, 1), mz = clamp(p.z, -1, 1), l = Math.hypot(mx, mz);
         return {
             mx: l > 1 ? mx / l : mx, mz: l > 1 ? mz / l : mz, aim: typeof p.a === 'number' && Number.isFinite(p.a) ? p.a : null,
-            fire: !!p.f, sneak: !!p.n, reload: !!p.r, swap: !!p.w, interact: !!p.i
+            fire: !!p.f, sneak: !!p.n, reload: !!p.r, swap: !!p.w, interact: !!p.i,
+            ads: !!p.d, look: !!p.l, nade: Nades.KINDS[num(p.g) - 1] || '', nadeD: clamp(p.gd, 0, 100)
         };
     }
     // Host: each remote soldier's inputs, one per simulation step. Late ones
@@ -94,7 +102,8 @@ const NetSync = (() => {
                 while (v.list.length > N().inputQueue) {
                     // Drop the oldest, carrying its presses into the next.
                     const old = v.list.shift(), next = v.list[0];
-                    next.r ||= old.r; next.w ||= old.w; next.i ||= old.i;
+                    next.r ||= old.r; next.w ||= old.w; next.i ||= old.i; next.l ||= old.l;
+                    if (!next.g && old.g) { next.g = old.g; next.gd = old.gd; }
                     v.applied = old.s;
                 }
                 const p = v.list.shift();
@@ -103,8 +112,8 @@ const NetSync = (() => {
                 // Nothing new: go on as before for a moment, without the presses.
                 const held = ++v.starved <= N().holdSteps;
                 const inp = unpackInput(v.last);
-                inp.reload = inp.swap = inp.interact = false;
-                if (!held) { inp.mx = inp.mz = 0; inp.fire = false; }
+                inp.reload = inp.swap = inp.interact = inp.look = false; inp.nade = '';
+                if (!held) { inp.mx = inp.mz = 0; inp.fire = inp.ads = false; }
                 return inp;
             },
             // The last input of `id` the simulation has used (the guest's `ack`).
@@ -125,6 +134,8 @@ const NetSync = (() => {
             const wpn = old && old._key === weaponKey(g) ? old : Weapons.make(g[0], mods, lv);
             wpn._key = weaponKey(g);
             wpn.ammo = num(g[3]); wpn.reloadT = num(g[4]); wpn.cd = num(g[5]); wpn.reloadStage = g[6] || undefined; wpn.bloom = num(g[7]); wpn.bonusTaken = !!g[8];
+            wpn.reloadDur = num(g[9]); wpn.reloadKind = g[10] ? 'empty' : 'tac'; wpn.loaded = !!g[11]; wpn.tailT = num(g[12]); wpn.cycT = num(g[13]);
+            wpn.reloadStage ||= '';
             return wpn;
         }
         function decodePickup(o) {
@@ -143,6 +154,8 @@ const NetSync = (() => {
             u.mags = num(s.mg); u.revealT = num(s.rv); u.firing = !!s.f; u.place = num(s.pl); u.lastHitBy = num(s.lh);
             u.stats.kills = num(s.k); u.stats.damage = num(s.d); u.isBot = !!s.b;
             if (s.dt !== null) u.deathT = num(s.dt);
+            u.ads = clamp(s.ad, 0, 1); u.throwT = num(s.th); u.throwKind = s.tk === 'smoke' ? 'smoke' : 'frag'; u.lookT = num(s.lk); u.lookOut = num(s.lo);
+            if (Array.isArray(s.nd)) { u.nades.frag = num(s.nd[0]); u.nades.smoke = num(s.nd[1]); }
             u.seen = new Set(Array.isArray(s.s) ? s.s : []);
             if (Array.isArray(s.w)) { u.weapons[0] = s.w[0] ? decodeWeapon(s.w[0], u.weapons[0]) : null; u.weapons[1] = decodeWeapon(s.w[1], u.weapons[1]) || u.weapons[1]; }
             if (!me || !u.alive || !live) {
@@ -190,6 +203,26 @@ const NetSync = (() => {
                 if (b.travel >= b.range - 1e-6) w.bullets.splice(i, 1);
             }
         }
+        // Between snapshots the hands go on: the same clocks the host counts down.
+        function stepHands(u, dt) {
+            const g = u.weapons && u.weapons[u.cur], down = v => (v > 0 ? Math.max(1e-3, v - dt) : 0);
+            if (!g || !u.alive) return;
+            g.cd = Math.max(0, g.cd - dt); g.reloadT = down(g.reloadT); g.tailT = down(g.tailT); g.cycT = down(g.cycT);
+            u.swapT = down(u.swapT); u.throwT = down(u.throwT); u.lookOut = down(u.lookOut);
+            if (u.lookT > 0 && u.lookOut <= 0) u.lookT += dt;
+        }
+        // The grenades in the air and the smoke, as the host has them.
+        function applyNades(msg) {
+            if (Array.isArray(msg.nd)) {
+                const had = new Map(w.nades.map(n => [n.id, n]));
+                w.nades = msg.nd.filter(Array.isArray).map(a => {
+                    const old = had.get(a[0]), n = { id: a[0], kind: a[1] ? 'smoke' : 'frag', x: num(a[2]), z: num(a[3]), y: num(a[4]), vx: num(a[5]), vz: num(a[6]), vy: num(a[7]), t: num(a[8]), owner: num(a[9]) };
+                    n.px = old ? old.x : n.x; n.pz = old ? old.z : n.z; n.py = old ? old.y : n.y;
+                    return n;
+                });
+            }
+            if (Array.isArray(msg.sm)) w.smokes = msg.sm.filter(Array.isArray).map(a => ({ id: a[0], x: num(a[1]), z: num(a[2]), t: num(a[3]) }));
+        }
         // The host's clock as this machine guesses it.
         const hostNow = now => (offset === null ? hostTime : now + offset);
 
@@ -221,6 +254,7 @@ const NetSync = (() => {
                 buf.push({ t, units });
                 while (buf.length > 2 && buf[1].t < t - 1) buf.shift();
                 if (msg.zone && w.zone) for (const k of ZONE_KEYS) if (k in msg.zone) w.zone[k] = msg.zone[k];
+                applyNades(msg);
                 w.over = !!msg.over; w.result = msg.result || null;
                 if (Array.isArray(msg.pk) && msg.rev !== lastRev) {
                     lastRev = msg.rev;
@@ -237,6 +271,11 @@ const NetSync = (() => {
             // fly the bullets. Returns the input to send (packed), or null.
             step(dt, inp) {
                 stepBullets(dt);
+                if (live) {
+                    for (const u of w.units) stepHands(u, dt);
+                    for (const n of w.nades) Nades.fly(w.map, n, dt);
+                    Nades.stepSmoke(w, dt);
+                }
                 const me = w.byId.get(localId);
                 if (!me) return null;
                 me.px = me.x; me.pz = me.z; me.pa = me.aim;

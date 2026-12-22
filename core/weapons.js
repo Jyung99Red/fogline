@@ -1,6 +1,13 @@
 // Guns and their attachments. A weapon instance is plain data:
-// { type, mods: {slot: id}, lv: {slot: 1|2}, ammo, reloadT, cd, bloom, s }
+// { type, mods: {slot: id}, lv: {slot: 1|2}, ammo, cd, bloom, s,
+//   reloadT (seconds of this reload, or of this stage of a shell-by-shell one,
+//   still to go), reloadDur (its whole length), reloadKind ('tac' with rounds
+//   left | 'empty'), loaded (the new magazine is home: its rounds count),
+//   reloadStage ('start' | 'shell'), tailT (hands going back after the last
+//   shell), cycT (the pump or bolt still being worked after a shot) }
 // where `s` holds the stats after attachments (angles already in radians).
+// `action(u)` is what a soldier's hands are doing, for everything that
+// draws or sounds it: the animation, the figures and the foley all read it.
 // An attachment has two levels: picking the same one up again raises +1 to
 // +2. The listed effect of an attachment is scaled by levelFactor(level).
 const Weapons = (() => {
@@ -24,6 +31,9 @@ const Weapons = (() => {
         const s = {
             type, name: b.name, short: b.short, tier: b.tier, dmg: b.dmg, pellets: b.pellets || 1,
             interval: b.interval, mag: b.mag, baseMag: b.mag, reload: b.reload,
+            // An empty reload is this much longer than one with rounds left (so attachments change both alike).
+            emptyK: b.reloadEmpty ? b.reloadEmpty / b.reload : 1, marks: b.marks || null, draw: b.draw, cycle: b.cycle || 0, tail: b.reloadTail || 0,
+            aimTime: b.aim.time, aimSpread: b.aim.spread ?? gameConfig.ads.spread,
             shell: b.reloadMode === 'shell', reloadStart: b.reloadStart || 0,
             spread: b.spread, moveSpread: b.moveSpread, bloom: b.bloom, bloomMax: b.bloomMax, bloomRecover: b.bloomRecover,
             speed: b.speed, range: b.range, knock: b.knock, shake: b.shake, kick: b.kick, len: b.len,
@@ -42,7 +52,10 @@ const Weapons = (() => {
     }
 
     function make(type, mods = {}, lv = {}) {
-        const w = { type, mods: { ...mods }, lv: {}, ammo: 0, reloadT: 0, cd: 0, bloom: 0, s: null };
+        const w = {
+            type, mods: { ...mods }, lv: {}, ammo: 0, cd: 0, bloom: 0, s: null,
+            reloadT: 0, reloadDur: 0, reloadKind: 'tac', loaded: false, reloadStage: '', tailT: 0, cycT: 0
+        };
         for (const slot in w.mods) w.lv[slot] = Math.max(1, Math.min(MAX_LEVEL, lv[slot] || 1));
         w.s = stats(type, w.mods, w.lv); w.ammo = w.s.mag;
         return w;
@@ -99,5 +112,44 @@ const Weapons = (() => {
     function spend(u, w, rounds) { if (!w.s.free) u.mags = Math.max(0, (u.mags || 0) - rounds / w.s.baseMag); }
     // Whether a gun can still shoot at all (loaded, or with rounds to load).
     const usable = (u, w) => !!w && (w.ammo > 0 || reserve(u, w) > 0);
-    return { SLOTS, MAX_LEVEL, levelFactor, stats, make, recompute, randomMods, cleanMods, level, canTake, modName, modShort, label, describe, reserve, spend, usable };
+    // Half the spread cone of the next shot, radians: wider on the move and
+    // after quick fire, narrower down the sights.
+    function spread(u, w) {
+        const s = w.s, k = M.lerp(1, s.aimSpread, u.ads || 0), moving = Math.min(1, u.speedNow / gameConfig.unit.runSpeed);
+        return (s.spread + s.moveSpread * moving) * k + w.bloom * M.lerp(1, 0.8, u.ads || 0);
+    }
+
+    // Lay the gun down as it is: a reload not finished is lost (its rounds
+    // stay if the magazine was already home).
+    function stop(w) { w.reloadT = w.tailT = w.cycT = 0; w.reloadStage = ''; w.loaded = false; }
+
+    // What the hands of soldier `u` are doing now:
+    //   { type: 'idle' | 'draw' | 'reload' | 'shells' | 'cycle' | 'throw' | 'inspect',
+    //     p (0..1 through it), dur (seconds), kind, marks (fractions of dur), phase }
+    // reload: kind 'tac' | 'empty'; shells: phase 'start' | 'insert' | 'end' |
+    // 'pump'; throw: kind of grenade; inspect: phase 'look' | 'out' (cut short,
+    // coming back from `from`). `ahead`: seconds since the last step, so a
+    // fast screen sees it move between steps.
+    const IDLE = { type: 'idle' };
+    function action(u, ahead = 0) {
+        const w = u.weapons && u.weapons[u.cur];
+        if (!w || !u.alive) return IDLE;
+        const C = gameConfig, s = w.s, at = (left, dur) => M.clamp(1 - (left - ahead) / (dur || 1), 0, 1);
+        if (u.throwT > 0) return { type: 'throw', p: at(u.throwT, C.nades.throwTime), dur: C.nades.throwTime, kind: u.throwKind, marks: { out: C.nades.release } };
+        if (u.swapT > 0) return { type: 'draw', p: at(u.swapT, s.draw), dur: s.draw };
+        if (w.reloadT > 0) {
+            if (s.shell) return { type: 'shells', phase: w.reloadStage === 'shell' ? 'insert' : 'start', p: at(w.reloadT, w.reloadDur), dur: w.reloadDur, kind: w.reloadKind };
+            return { type: 'reload', kind: w.reloadKind, p: at(w.reloadT, w.reloadDur), dur: w.reloadDur, marks: s.marks[w.reloadKind] };
+        }
+        if (w.tailT > 0) return { type: 'shells', phase: w.reloadKind === 'empty' ? 'pump' : 'end', p: at(w.tailT, s.tail), dur: s.tail, kind: w.reloadKind, marks: C.pumpMarks };
+        if (w.cycT > 0) return { type: 'cycle', p: at(w.cycT, s.cycle), dur: s.cycle, marks: C.cycleMarks };
+        const I = C.inspect;
+        if (u.lookOut > 0) return { type: 'inspect', phase: 'out', p: at(u.lookOut, I.cancel), dur: I.cancel, from: { t: u.lookT, dur: I.dur, marks: I.marks } };
+        if (u.lookT > 0) return { type: 'inspect', phase: 'look', p: Math.min(1, (u.lookT + ahead) / I.dur), dur: I.dur, marks: I.marks };
+        return IDLE;
+    }
+    // Whether the gun's bolt stands open on an empty magazine now.
+    const heldOpen = w => !!gameConfig.weapons[w.type].lockBack && w.ammo <= 0;
+
+    return { SLOTS, MAX_LEVEL, levelFactor, stats, make, recompute, randomMods, cleanMods, level, canTake, modName, modShort, label, describe, reserve, spend, usable, spread, stop, action, heldOpen };
 })();

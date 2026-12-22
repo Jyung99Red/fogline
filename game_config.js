@@ -166,6 +166,36 @@ const gameConfig = {
                 '#.......................................',
                 '#.......................................'
             ]
+        },
+        // The practice range (not offered with the other maps). Offsets are metres
+        // from the middle, where you start. racks: ['gun', type, '', x, z] or
+        // ['mod', slot, attachment, x, z]; dummies: [x, z, [x, z] walked and back].
+        range: {
+            name: '训练场', hidden: true,
+            racks: [
+                ['gun', 'smg', '', -4.5, -4.2], ['gun', 'rifle', '', -2.7, -4.2], ['gun', 'heavy', '', -0.9, -4.2], ['gun', 'shotgun', '', 0.9, -4.2], ['gun', 'marksman', '', 2.7, -4.2],
+                ['mod', 'muzzle', 'suppressor', -5.6, 3.6], ['mod', 'muzzle', 'compensator', -4.2, 3.6], ['mod', 'mag', 'extended', -2.8, 3.6], ['mod', 'mag', 'quick', -1.4, 3.6],
+                ['mod', 'optic', 'laser', 0, 3.6], ['mod', 'optic', 'scope', 1.4, 3.6], ['mod', 'ammo', 'ap', 2.8, 3.6], ['mod', 'ammo', 'hollow', 4.2, 3.6]
+            ],
+            dummies: [[5, -1], [7.5, 0.8], [10, -0.8], [13.5, 0.2], [8.5, -5.5, [0, 3.2]], [11.5, 5.5, [0, -3.2]], [-9.5, -1.5], [-9.5, 1.5], [-13, 0, [0, 4]]],
+            quadrant: [
+                '################',
+                '#...............',
+                '#.S.............',
+                '#...==......L...',
+                '#...=...........',
+                '#...............',
+                '#.......####....',
+                '#.......#.......',
+                '#...............',
+                '#.""............',
+                '#.""............',
+                '#...............',
+                '#...............',
+                '#...............',
+                '#...............',
+                '#...............'
+            ]
         }
     },
     // Online matches play these in turn, one a round.
@@ -191,6 +221,19 @@ const gameConfig = {
         // From above, soldiers and zombies are drawn this much larger than life
         // (only the picture: bodies and hits keep their sizes); first person is 1.
         figureScale: 1.3
+    },
+
+    // How a blocky soldier holds a gun. chest: where the hands' frame sits on the
+    // torso (x ahead, y up, z right); in it x is right, y up and -z ahead, in
+    // metres of the gun's own size, drawn gunScale times larger. hold / aim: the
+    // grip at rest and down the sights; hands: where a hand goes off the gun
+    // (pouches, a throw); poseScale: how large the shared motion shows from
+    // above; recoil: extra kick back; throwTwist: radians the body winds up.
+    figure: {
+        gunScale: 1.45, gunWide: 1.6, gunBright: 1.7, chest: [0.05, 0.46, 0],
+        hold: [0.07, -0.08, -0.26], holdRot: [0, 0.03, 0], aim: [0.03, 0, -0.24],
+        hands: { pouch: [-0.14, -0.3, -0.12], pouchR: [0.18, -0.3, -0.1], throwBack: [-0.34, 0.22, 0.12], throwOut: [-0.08, 0.16, -0.62] },
+        poseScale: 1.2, recoil: 0.8, throwTwist: 0.55, stride: 1.9, armLength: 0.78, armThick: 0.14
     },
 
     // First person. Look speeds are radians per pixel at sensitivity 1.
@@ -227,7 +270,6 @@ const gameConfig = {
         fullStick: 0.9,      // a stick pushed this far runs
         accel: 38,
         stride: 1.9,         // metres between two audible steps
-        swapTime: 0.35,
         healRate: 20,        // medkit heals over time, hp per second
         pickupRadius: 0.95,  // consumables are taken by walking over them
         interactRadius: 1.5  // weapons and attachments need the pick-up key
@@ -264,49 +306,175 @@ const gameConfig = {
         tick: 0.5            // damage is dealt in ticks this far apart (each map has its own phases)
     },
 
-    // spread, moveSpread, bloom, bloomMax: degrees; bloomRecover: degrees/s
+    // spread, moveSpread, bloom, bloomMax: degrees; bloomRecover: degrees/s.
+    // reload: seconds with rounds left in the magazine; reloadEmpty: with none
+    // (the bolt or slide is worked too). marks: when the old magazine leaves,
+    // the new one is home (from then on the rounds count, even if you swap
+    // guns) and the bolt closes, as fractions of that reload; the animation
+    // and the sounds keep to the same beats. draw: seconds to bring the gun up.
+    // cycle: a pump or bolt worked by hand after each shot, inside `interval`.
+    // aim: aiming down the sights: time to get there, and the first-person zoom.
+    // vis: the kick you see (render/rig/weapon_anim.js); flash: the muzzle
+    // flash (size, and light: its share of the full light); model: its model (render/gun_data.js).
     weapons: {
         pistol: {
-            name: 'P9 手枪', short: 'P9', tier: 0, dmg: 15, pellets: 1, interval: 0.22, mag: 12, reload: 1.1,
+            name: 'P9 手枪', short: 'P9', tier: 0, dmg: 15, pellets: 1, interval: 0.22, mag: 12, reload: 1.05, reloadEmpty: 1.35,
             spread: 2.0, moveSpread: 2.5, bloom: 1.6, bloomMax: 7, bloomRecover: 14,
-            speed: 62, range: 18, knock: 1.4, shake: 0.12, kick: 0.06, len: 0.32, sound: 'pistol'
+            speed: 62, range: 18, knock: 1.4, shake: 0.12, kick: 0.06, len: 0.32, sound: 'pistol',
+            model: 'pistol', draw: 0.3, aim: { time: 0.14, zoom: 1.1 }, lockBack: true,
+            marks: { tac: { magOut: 0.45, magIn: 0.75 }, empty: { magOut: 0.17, magIn: 0.57, bolt: 0.855 } },
+            vis: { back: 0.05, rise: 0.22, roll: 0.05, side: 0.004, adsBack: 0.045, cam: 0.6, camRoll: 0.5 },
+            flash: { size: 0.12, light: 0.7 }
         },
         smg: {
-            name: '蜂刺 冲锋枪', short: '蜂刺', tier: 1, dmg: 11, pellets: 1, interval: 0.072, mag: 32, reload: 1.7,
+            name: '蜂刺 冲锋枪', short: '蜂刺', tier: 1, dmg: 11, pellets: 1, interval: 0.072, mag: 32, reload: 1.6, reloadEmpty: 1.9,
             spread: 3.2, moveSpread: 2.0, bloom: 0.9, bloomMax: 7, bloomRecover: 18,
-            speed: 68, range: 17, knock: 1.0, shake: 0.08, kick: 0.04, len: 0.55, sound: 'smg'
+            speed: 68, range: 17, knock: 1.0, shake: 0.08, kick: 0.04, len: 0.55, sound: 'smg',
+            model: 'mp5', draw: 0.35, aim: { time: 0.17, zoom: 1.2 },
+            marks: { tac: { magOut: 0.28, magIn: 0.637, bolt: 0.773 }, empty: { magOut: 0.281, magIn: 0.652, bolt: 0.817 } },
+            vis: { back: 0.03, rise: 0.04, roll: 0.05, side: 0.006, adsBack: 0.035, cam: 0.35, camRoll: 0.5 },
+            flash: { size: 0.14, light: 0.8 }
         },
         rifle: {
-            name: 'AR-7 突击步枪', short: 'AR-7', tier: 2, dmg: 16, pellets: 1, interval: 0.11, mag: 28, reload: 1.9,
+            name: 'AR-7 突击步枪', short: 'AR-7', tier: 2, dmg: 16, pellets: 1, interval: 0.11, mag: 28, reload: 1.8, reloadEmpty: 2.15,
             spread: 1.5, moveSpread: 3.5, bloom: 1.1, bloomMax: 6, bloomRecover: 12,
-            speed: 85, range: 26, knock: 1.8, shake: 0.14, kick: 0.07, len: 0.8, sound: 'rifle'
+            speed: 85, range: 26, knock: 1.8, shake: 0.14, kick: 0.07, len: 0.8, sound: 'rifle',
+            model: 'm4a1', draw: 0.4, aim: { time: 0.2, zoom: 1.35 }, lockBack: true,
+            marks: { tac: { magOut: 0.4, magIn: 0.53 }, empty: { magOut: 0.18, magIn: 0.79, bolt: 0.9 } },
+            vis: { back: 0.038, rise: 0.05, roll: 0.035, side: 0.005, adsBack: 0.042, cam: 0.4, camRoll: 0.35 },
+            flash: { size: 0.16, light: 0.85 }
+        },
+        heavy: {
+            name: 'KV-7 重型步枪', short: 'KV-7', tier: 2, dmg: 20, pellets: 1, interval: 0.145, mag: 24, reload: 2.0, reloadEmpty: 2.5,
+            spread: 1.9, moveSpread: 4, bloom: 1.7, bloomMax: 8, bloomRecover: 12,
+            speed: 78, range: 24, knock: 2.6, shake: 0.18, kick: 0.09, len: 0.85, sound: 'heavy',
+            model: 'akm', draw: 0.45, aim: { time: 0.24, zoom: 1.25 },
+            marks: { tac: { magOut: 0.22, magIn: 0.58 }, empty: { magOut: 0.16, magIn: 0.48, bolt: 0.78 } },
+            vis: { back: 0.055, rise: 0.085, roll: 0.06, side: 0.008, adsBack: 0.06, cam: 0.75, camRoll: 0.7 },
+            flash: { size: 0.2, light: 1 }
         },
         shotgun: {
-            // Loads shell by shell: `reloadStart` to get ready, then `reload` per shell; firing stops it.
+            // Loads shell by shell: `reloadStart` to get ready, then `reload` per shell; firing
+            // stops it. `reloadTail`: hands back on the gun after the last one (a pump if it had
+            // run dry), only seen: it does not hold up the next shot.
             name: '破门者 霰弹枪', short: '破门者', tier: 2, dmg: 11, pellets: 8, interval: 0.8, mag: 6, reload: 0.42,
-            reloadMode: 'shell', reloadStart: 0.3,
+            reloadMode: 'shell', reloadStart: 0.3, reloadTail: 0.4, cycle: 0.56,
             spread: 11, moveSpread: 2, bloom: 0, bloomMax: 0, bloomRecover: 10,
-            speed: 60, range: 11, knock: 0.6, shake: 0.38, kick: 0.2, len: 0.72, sound: 'shotgun', selfKnock: 0.4
+            speed: 60, range: 11, knock: 0.6, shake: 0.38, kick: 0.2, len: 0.72, sound: 'shotgun', selfKnock: 0.4,
+            model: 'shotgun', draw: 0.42, aim: { time: 0.22, zoom: 1.15 },
+            vis: { back: 0.1, rise: 0.16, roll: 0.07, side: 0.01, adsBack: 0.1, cam: 1.5, camRoll: 1 },
+            flash: { size: 0.3, light: 1.3 }
         },
         marksman: {
-            name: '长啸 射手步枪', short: '长啸', tier: 3, dmg: 58, pellets: 1, interval: 0.85, mag: 6, reload: 2.4,
+            name: '长啸 射手步枪', short: '长啸', tier: 3, dmg: 58, pellets: 1, interval: 0.85, mag: 6, reload: 2.2, reloadEmpty: 2.9,
             spread: 0.35, moveSpread: 5, bloom: 3, bloomMax: 6, bloomRecover: 9,
             speed: 130, range: 40, knock: 5, shake: 0.32, kick: 0.16, len: 1.05, sound: 'marksman',
-            visionRange: 1.12, pierce: 1
+            visionRange: 1.12, pierce: 1,
+            model: 'm700', draw: 0.5, cycle: 0.7, aim: { time: 0.28, zoom: 2.4, scope: true },
+            marks: { tac: { magOut: 0.23, magIn: 0.73 }, empty: { boltOpen: 0.19, magOut: 0.337, magIn: 0.613, bolt: 0.828 } },
+            vis: { back: 0.12, rise: 0.19, roll: 0.06, side: 0.01, adsBack: 0.1, cam: 1.7, camRoll: 1 },
+            flash: { size: 0.26, light: 1.2 }
         }
     },
+    // Aiming (hold the right mouse button): the spread, standing and moving, is
+    // multiplied by `spread` and the running speed by `speed` once fully aimed.
+    // scopeZoom: at least this much first-person zoom with the 4x scope fitted.
+    // tap: a click of the button shorter than this many seconds picks up instead.
+    ads: { spread: 0.55, speed: 0.6, scopeZoom: 2.8, tap: 0.22 },
+    // An empty gun reloads by itself this long after its last shot (0: only when
+    // you press fire or reload). A reload pressed too early (gun coming up, pump
+    // or bolt still moving) is remembered for `reloadBuffer` seconds.
+    autoReload: 0.2,
+    reloadBuffer: 0.8,
+    // Where in a pump or bolt cycle the bolt is back and home, and in the tail of
+    // a shell-by-shell reload the pump (fractions; for the sounds and the brass).
+    cycleMarks: { back: 0.3, fwd: 0.55 },
+    pumpMarks: { back: 0.45, fwd: 0.7 },
+    // Looking the gun over (key I), a look at both sides: only for show; firing,
+    // reloading, swapping or aiming ends it, the gun coming back over `cancel` seconds.
+    inspect: { dur: 5.8, cancel: 0.2, marks: { up: 0.0862, away: 0.2241, far: 0.2759, turn: 0.5431, turned: 0.6121, back: 0.6552, near: 0.7069, down: 0.919 } },
+
+    // The sounds of hands on a gun, by gun model: what is heard at each beat of a
+    // reload, a pump or bolt, shells going in, a draw, a throw and a look. A cue is
+    // [anchor, seconds after it, sound (ui/foley_synth.js), dB]; the anchor is
+    // 'start', 'end' or a mark of that action. `dur` is the length the seconds were
+    // timed for: they stretch with the real one (render/rig/action_clock.js).
+    // near / nearRange: how loud, and out to how many metres, another soldier's are.
+    foley: {
+        gain: 0.75, near: 0.6, nearRange: 8,
+        pistol: {
+            tac: { dur: 1.5, cues: [['start', 0.06, 'rustle', -4], ['magOut', -0.01, 'g17MagRelease'], ['magIn', -0.235, 'g17MagTouch'], ['magIn', -0.035, 'g17MagEnter'], ['magIn', 0, 'g17MagSeat'], ['end', -0.07, 'rustle', -8], ['end', -0.03, 'g17MagDrop', -12], ['end', 0.12, 'magGround', -4]] },
+            empty: { dur: 2, cues: [['start', 0.05, 'rustle', -4], ['magOut', 0, 'g17MagDrop'], ['magOut', 0.045, 'g17MagDrop', -3], ['magOut', 0.09, 'g17MagDrop', -4], ['magIn', -0.4, 'g17MagTouch', -14], ['magIn', -0.24, 'g17MagEnter'], ['magIn', -0.155, 'tick', -14], ['magIn', -0.07, 'g17MagTouch', -6], ['magIn', -0.035, 'g17MagEnter'], ['magIn', 0, 'g17MagSeat', -2], ['magIn', 0.18, 'tick', -14], ['bolt', -0.335, 'slideGrab', -4], ['bolt', -0.195, 'tick', -10], ['bolt', -0.16, 'slideClick', -4], ['bolt', -0.12, 'slideClick', -4], ['bolt', -0.085, 'g17SlideBack'], ['bolt', -0.04, 'tick', -2], ['bolt', 0, 'g17SlideHome'], ['end', -0.03, 'tick', -10], ['end', 0, 'g17MagDrop', -14]] }
+        },
+        mp5: {
+            tac: { dur: 2.55, cues: [['start', 0.05, 'rustle', -6], ['start', 0.28, 'tick', -4], ['start', 0.325, 'tick', -5], ['start', 0.36, 'mp5LeverLock'], ['start', 0.445, 'tick', -12], ['magOut', -0.105, 'mp5MagRelease'], ['magOut', 0, 'mp5MagOut'], ['magOut', 0.3, 'rustle', -8], ['magIn', -0.3, 'tick', -8], ['magIn', -0.23, 'tick', -10], ['magIn', -0.195, 'tick', -13], ['magIn', -0.11, 'mp5MagEnter'], ['magIn', 0, 'mp5MagSeat'], ['bolt', 0, 'mp5LeverSlap', -4], ['bolt', 0.09, 'tick'], ['bolt', 0.125, 'mp5BoltHome'], ['bolt', 0.17, 'tick', -6], ['end', -0.2, 'tick', -12], ['end', -0.08, 'tick', -10], ['end', -0.045, 'mp5Grip']] },
+            empty: { dur: 2.6, cues: [['start', 0.05, 'rustle', -6], ['start', 0.28, 'tick', -4], ['start', 0.325, 'tick', -5], ['start', 0.36, 'mp5LeverLock'], ['start', 0.395, 'tick', -2], ['start', 0.54, 'tick', -10], ['magOut', -0.115, 'mp5MagRelease'], ['magOut', 0, 'mp5MagOut'], ['magOut', 0.46, 'magGround', -10], ['magIn', -0.29, 'tick', -11], ['magIn', -0.22, 'tick', -10], ['magIn', -0.095, 'mp5MagEnter'], ['magIn', 0, 'mp5MagSeat'], ['bolt', -0.035, 'mp5Grip', -8], ['bolt', 0, 'mp5LeverSlap'], ['bolt', 0.105, 'mp5BoltHome'], ['bolt', 0.15, 'tick', -6], ['end', -0.145, 'tick', -6], ['end', -0.03, 'mp5Grip', -5], ['end', 0.01, 'mp5Grip', -4]] }
+        },
+        m4a1: {
+            tac: { dur: 2, cues: [['magOut', -0.084, 'rifleMagRelease', 3], ['magOut', -0.012, 'rifleMagOut', 3], ['magIn', -0.36, 'rifleMagTouch', -10], ['magIn', -0.324, 'rifleMagTouch', -8], ['magIn', -0.24, 'rifleMagEnter'], ['magIn', 0, 'rifleMagSeat', 2], ['magIn', 0.044, 'tick', -7]] },
+            empty: { dur: 2.2, cues: [['start', 0.05, 'rustle', -5], ['magOut', -0.04, 'rifleMagRelease', -3], ['magOut', -0.012, 'rifleMagOut'], ['magIn', -0.8, 'rustle', -5], ['magIn', -0.532, 'tick', -13], ['magIn', -0.4, 'tick', -11], ['magIn', -0.252, 'rifleMagTouch'], ['magIn', -0.168, 'rifleMagEnter'], ['magIn', -0.064, 'tick', -1], ['magIn', 0, 'rifleMagSeat'], ['bolt', 0, 'rifleBoltSlap'], ['bolt', 0.06, 'rifleBoltHome'], ['bolt', 0.108, 'rifleBoltHome', 3], ['end', -0.05, 'rustle', -7]] }
+        },
+        akm: {
+            tac: { dur: 2.3, cues: [['magOut', -0.2, 'rifleMagRelease', -6], ['magOut', -0.12, 'akMagRock'], ['magOut', -0.08, 'akMagRock', -6], ['magOut', 0, 'akMagRock'], ['magIn', -0.212, 'akMagTouch'], ['magIn', -0.16, 'akMagTouch', -8], ['magIn', -0.104, 'rifleMagEnter', 3], ['magIn', -0.04, 'akMagRock', -1], ['magIn', 0, 'akMagSeat'], ['magIn', 0.06, 'akMagLatch', 1], ['magIn', 0.388, 'tick', -14], ['magIn', 0.488, 'tick', -10], ['magIn', 0.488, 'akMagTouch', -14]] },
+            empty: { dur: 2.9, cues: [['start', 0.05, 'rustle', -10], ['magOut', -0.092, 'akMagTouch', -2], ['magOut', -0.052, 'tick', -10], ['magOut', 0, 'rifleMagRelease', -1], ['magOut', 0, 'akMagTouch', -8], ['magOut', 0.08, 'rifleMagRelease'], ['magOut', 0.08, 'akMagTouch', -6], ['magOut', 0.248, 'rustle', -10], ['magIn', -0.212, 'akMagTouch'], ['magIn', -0.16, 'akMagTouch', -8], ['magIn', -0.084, 'rifleMagEnter', 4], ['magIn', -0.04, 'akMagRock', -1], ['magIn', 0, 'akMagSeat'], ['magIn', 0.06, 'akMagLatch', 1], ['magIn', 0.136, 'rifleMagRelease', -10], ['bolt', -0.196, 'rifleMagRelease', -10], ['bolt', -0.164, 'tick', -8], ['bolt', -0.088, 'akBoltBack'], ['bolt', -0.052, 'akBoltBack', -4], ['bolt', 0, 'akBoltHome'], ['bolt', 0.344, 'rifleMagRelease', -12], ['end', -0.05, 'rustle', -10]] }
+        },
+        shotgun: {
+            shells: {
+                start: { dur: 0.3, cues: [['start', 0.05, 'rustle']] },
+                insert: { dur: 0.7, cues: [['start', 0.1, 'rustle', -6], ['end', -0.16, 'm870ShellTouch'], ['end', -0.07, 'm870ShellTouch', -2], ['end', 0, 'm870ShellIn'], ['end', 0.065, 'tick', -6]] },
+                end: { dur: 0.5, cues: [['start', 0.12, 'rustle', -2], ['start', 0.2, 'tick', -8]] },
+                pump: { dur: 0.5, cues: [['back', -0.085, 'm870PumpBack'], ['back', 0.345, 'hullDrop'], ['fwd', -0.085, 'm870PumpFwd']] }
+            },
+            cycle: { dur: 0.6, cues: [['back', -0.085, 'm870PumpBack'], ['back', 0.345, 'hullDrop'], ['fwd', -0.085, 'm870PumpFwd']] }
+        },
+        m700: {
+            tac: { dur: 2.9, cues: [['start', 0.05, 'rustle', -6], ['magOut', -0.397, 'm700MagTouch', -2], ['magOut', -0.327, 'tick', -2], ['magOut', -0.292, 'm700MagTouch', -4], ['magOut', -0.037, 'tick', -6], ['magOut', 0.003, 'm700MagOut'], ['magOut', 0.038, 'm700MagOut', -6], ['magOut', 0.073, 'tick', -8], ['magIn', -0.437, 'm700MagTouch', 6], ['magIn', -0.402, 'tick', -4], ['magIn', -0.102, 'm700MagTouch'], ['magIn', -0.037, 'm700MagTouch', 4], ['magIn', 0, 'm700MagSeat', -2], ['end', 0.03, 'rustle', -2], ['end', 0.065, 'tick', -5], ['end', 0.1, 'tick', -5]] },
+            empty: { dur: 3.8, cues: [['start', 0.1, 'rustle', -6], ['boltOpen', -0.09, 'm700BoltLift'], ['boltOpen', -0.045, 'm700BoltLift', -2], ['boltOpen', -0.025, 'm700BoltBack'], ['boltOpen', 0.25, 'm700CaseDrop', 3], ['magOut', 0.044, 'm700MagTouch', -5], ['magOut', 0.104, 'm700MagTouch', -5], ['magOut', 0.139, 'm700MagOut'], ['magOut', 0.174, 'm700MagOut', 1], ['magOut', 0.229, 'tick', -4], ['magOut', 0.38, 'rustle'], ['magOut', 0.56, 'tick', -4], ['magIn', -0.119, 'm700MagTouch'], ['magIn', -0.079, 'm700MagTouch', -5], ['magIn', -0.044, 'm700MagSeat'], ['bolt', -0.1, 'm700BoltFwd'], ['bolt', 0.12, 'tick', -6], ['end', -0.16, 'rustle', -6], ['end', 0.05, 'rustle', -4]] },
+            cycle: { dur: 0.95, cues: [['back', -0.055, 'm700BoltLift'], ['back', -0.025, 'm700BoltBack'], ['back', 0.45, 'm700CaseDrop', -4], ['fwd', -0.03, 'm700BoltFwd']] }
+        },
+        inspect: {
+            look: { dur: 5.8, cues: [['start', 0.23, 'rustle', -12], ['up', -0.065, 'slideGrab', -3], ['up', -0.03, 'tick', -10], ['up', 0.005, 'tick', -11], ['up', 0.075, 'rustle', -11], ['up', 0.185, 'slideGrab', -7], ['turn', 0.24, 'slideGrab', -5], ['turn', 0.31, 'mp5Grip', -9], ['turned', 0.01, 'tick', -12], ['turned', 0.165, 'tick', -12], ['down', 0.22, 'rustle', -10], ['down', 0.34, 'slideGrab', -2], ['down', 0.38, 'mp5Grip', -8], ['end', -0.045, 'mp5Grip', -6]] },
+            out: { dur: 0.2, cues: [['start', 0, 'rustle', -10], ['end', -0.02, 'mp5Grip', -8]] }
+        },
+        draw: { dur: 0.4, cues: [['start', 0, 'rustle'], ['end', -0.12, 'mp5Grip', -4], ['end', -0.04, 'tick', -6]] },
+        throw: { dur: 0.6, cues: [['start', 0.02, 'rustle', 2], ['start', 0.14, 'slideClick', 0], ['out', -0.06, 'rustle', 6]] }
+    },
+
+    // Grenades: a starting kit only, never on the floor. start: how many of
+    // each per mode; waveBonus: given at the end of each zombie wave, up to max.
+    // throwTime: the arm's whole move, the grenade leaving at `release` of it
+    // (no shooting meanwhile). It lands `min`..`range` metres away after
+    // flying at about `speed` m/s, bounces off walls (and crates when low) with
+    // `bounce` of its speed, keeps `land` of its level speed each time it hits
+    // the ground, rolls on losing `roll` m/s a second, and goes off `fuse`
+    // seconds after leaving the hand.
+    nades: {
+        start: { pvp: { frag: 1, smoke: 1 }, zombie: { frag: 2, smoke: 0 }, range: { frag: 3, smoke: 3 } },
+        waveBonus: { frag: 1 }, max: { frag: 3, smoke: 3 },
+        throwTime: 0.6, release: 0.5, min: 2.5, range: 13, speed: 13, gravity: 12, bounce: 0.35, land: 0.4, roll: 8, radius: 0.12,
+        frag: { name: '破片手雷', short: '手雷', fuse: 1.7, blastRadius: 4.2, dmg: 85, knock: 10, self: 0.6 },
+        // Smoke blocks sight both ways for soldiers, bots and zombies; you still
+        // see someone within `near` metres. It takes `grow` seconds to spread.
+        smoke: { name: '烟雾弹', short: '烟雾', fuse: 1.1, radius: 3.4, grow: 0.9, last: 10, fade: 1.6, near: 1.8 }
+    },
+
+    // The practice range: every gun and attachment on the floor, coming back
+    // `respawn` seconds after they are taken; endless magazines and grenades;
+    // dummies with `hp` (and one layer of armour) that stand up again.
+    range: { map: 'range', respawn: 1.5, dummyHp: 100, dummyArmor: 100 / 3, dummyDown: 1.8, dummySpeed: 2.2 },
+
     // Bots and loot draw their guns from this list (the pistol is everyone's sidearm).
-    primaries: ['smg', 'rifle', 'shotgun', 'marksman'],
+    primaries: ['smg', 'rifle', 'heavy', 'shotgun', 'marksman'],
     // Who starts with a primary gun: in PvP everyone lands with the pistol only.
-    startWithPrimary: { ffa: false, duo: false, zombie: true },
+    startWithPrimary: { ffa: false, duo: false, zombie: true, range: true },
 
     // Ammunition is counted in magazines. One magazine fills the standard
-    // magazine of whatever gun is in hand (32 SMG rounds, 28 rifle, 6 shells,
-    // 6 marksman rounds), so a pick-up is worth the same to every gun and each
+    // magazine of whatever gun is in hand (32 SMG rounds, 28 rifle, 24 heavy
+    // rifle, 6 shells, 6 marksman rounds), so a pick-up is worth the same to every gun and each
     // gun's magazine size is what balances it. Partial reloads use part of one.
     ammo: {
         free: ['pistol'],          // these never run dry: nobody is left unarmed
-        start: { pvp: 0, zombie: 5 },
+        start: { pvp: 0, zombie: 5, range: 10 },
         box: 2,                    // magazines in an ammo pick-up
         max: 10,                   // most magazines a soldier carries
         withWeapon: 1              // magazines that come with a gun picked up the first time
@@ -353,16 +521,18 @@ const gameConfig = {
     bots: {
         // reaction: seconds before the first shot at a new target; aimErr,
         // fireCone: degrees; turnRate: radians/s; lead: share of target
-        // motion led; sneaky: chance to sneak when closing on a sound.
-        easy: { reaction: 0.75, aimErr: 9, turnRate: 4.0, lead: 0.2, fireCone: 9, strafe: 0.5, mods: [0, 1], sneaky: 0.1 },
-        normal: { reaction: 0.42, aimErr: 5, turnRate: 6.5, lead: 0.55, fireCone: 6, strafe: 0.85, mods: [1, 2], sneaky: 0.45 },
-        hard: { reaction: 0.24, aimErr: 2.6, turnRate: 10, lead: 0.85, fireCone: 4, strafe: 1, mods: [2, 3], sneaky: 0.8 }
+        // motion led; sneaky: chance to sneak when closing on a sound;
+        // aims: chance to aim down the sights in a fight; nades: chance to throw a
+        // grenade it has when there is a reason to.
+        easy: { reaction: 0.75, aimErr: 9, turnRate: 4.0, lead: 0.2, fireCone: 9, strafe: 0.5, mods: [0, 1], sneaky: 0.1, aims: 0, nades: 0 },
+        normal: { reaction: 0.42, aimErr: 5, turnRate: 6.5, lead: 0.55, fireCone: 6, strafe: 0.85, mods: [1, 2], sneaky: 0.45, aims: 0.4, nades: 0.45 },
+        hard: { reaction: 0.24, aimErr: 2.6, turnRate: 10, lead: 0.85, fireCone: 4, strafe: 1, mods: [2, 3], sneaky: 0.8, aims: 0.8, nades: 0.8 }
     },
     // How bots look around when not fighting: turn speed (radians/s), how far
     // they glance either side of the way they walk (radians), how fast they glance.
     botLook: { turn: 3.2, glance: 0.25, glanceRate: 0.6 },
     // The distance (metres) a bot likes to fight from, by gun; within its sight.
-    botRange: { pistol: 7.5, smg: 6.5, rifle: 9, shotgun: 4.5, marksman: 10.5 },
+    botRange: { pistol: 7.5, smg: 6.5, rifle: 9, heavy: 8.5, shotgun: 4.5, marksman: 10.5 },
     // How long and how far bots search their own corner first is set per map (maps.*.ai).
     botRoam: 12,              // after that, each move is to somewhere within this of where it stands
     botInvestigate: 22,       // it goes after a heard noise only this close

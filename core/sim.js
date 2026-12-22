@@ -543,7 +543,7 @@ const Sim = (() => {
             // What the fallen carried is left on the floor.
             if (t.weapons[0]) addPickup(w, { kind: 'weapon', weapon: t.weapons[0], x: t.x, z: t.z });
             addPickup(w, ammoBox(w, t.x + w.rng.range(-0.6, 0.6), t.z + w.rng.range(-0.6, 0.6), Math.max(1, Math.floor(t.mags))));
-            if (w.rng.chance(0.6)) addPickup(w, { kind: 'item', item: w.rng.chance(0.5) ? 'medkit' : 'armor', x: t.x + w.rng.range(-0.7, 0.7), z: t.z + w.rng.range(-0.7, 0.7) });
+            if (w.rng.chance(C().loot.fallenItem)) addPickup(w, { kind: 'item', item: w.rng.chance(0.5) ? 'medkit' : 'armor', x: t.x + w.rng.range(-0.7, 0.7), z: t.z + w.rng.range(-0.7, 0.7) });
         } else Zombies.onDeath(w, t, o);
     }
 

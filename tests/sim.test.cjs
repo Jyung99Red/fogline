@@ -329,7 +329,7 @@ test('aiming down the sights: slower on the feet, tighter shots, not while reloa
 test('a frag lands about where it was thrown, hurts enemies in the open and spares behind walls; a kit runs out', () => {
     const r = run(`(() => { ${ALONE}
         const foe = w.units.find(u => u !== me);
-        const land = [4, 8, 12].map(d => { me.nades.frag = 1; me.x = 18.5; me.z = 11.5; const ev = [...go({ nade: 'frag', nadeD: d }), ...go({}, 200)]; const b = ev.find(e => e.t === 'explosion'); return b ? Math.hypot(b.x - me.x, b.z - me.z) : -1; });
+        const land = [4, 8, 12].map(d => { me.nades.frag = 1; me.x = 18.5; me.z = 11.5; const ev = [...go({ nade: 'frag', nadeD: d }), ...go({}, 200)]; const b = ev.find(e => e.t === 'explosion'); return b ? Math.hypot(b.x - 18.5, b.z - 11.5) : -1; });
         Object.assign(foe, { alive: true, hp: 100, armor: 0, x: 24.5, z: 11.5 }); foe.brain = null; foe.isBot = false;
         me.nades.frag = 1; go({ nade: 'frag', nadeD: 6 }); go({}, 200);
         const hurt = foe.hp, left = me.nades.frag;

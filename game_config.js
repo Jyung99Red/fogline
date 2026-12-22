@@ -296,10 +296,11 @@ const gameConfig = {
         markerLife: 1.3,
         flyby: 2.4,          // an enemy round passing this close to you is heard going by ...
         supersonic: 80,      // ... as a sharp crack if it flies at least this fast (m/s), else as a whiz
-        // From above, a ring round you shows how far your footsteps carry now: it is
-        // re-measured every `every` seconds, and each time `waves` rings run out to it
-        // over `grow` seconds, `gap` seconds apart, like a sound wave.
-        selfRing: { every: 1, grow: 0.75, waves: 2, gap: 0.16, ease: 6 }
+        // From above, a ring round you shows how far your footsteps carry right now. It
+        // follows your speed every frame, `ease` how fast (higher = stiffer): a line
+        // `line` metres wide with a glow `glow` metres deep inside it, going from the
+        // `quiet` colour to `loud` as they get louder; silent, it shrinks away.
+        selfRing: { ease: 14, line: 0.12, glow: 2.2, quiet: 0x9fd8ff, loud: 0xff9a2a }
     },
 
     zone: {
@@ -452,7 +453,7 @@ const gameConfig = {
         start: { pvp: { frag: 1, smoke: 1 }, zombie: { frag: 2, smoke: 0 }, range: { frag: 3, smoke: 3 } },
         waveBonus: { frag: 1 }, max: { frag: 3, smoke: 3 },
         throwTime: 0.6, release: 0.5, min: 2.5, range: 13, speed: 13, gravity: 12, bounce: 0.35, land: 0.4, roll: 8, radius: 0.12,
-        frag: { name: '破片手雷', short: '手雷', fuse: 1.7, blastRadius: 4.2, dmg: 85, knock: 10, self: 0.6 },
+        frag: { name: '破片手雷', short: '手雷', fuse: 1.7, blastRadius: 5.5, dmg: 85, knock: 10, self: 0.6 },
         // Smoke blocks sight both ways for soldiers, bots and zombies; you still
         // see someone within `near` metres. It takes `grow` seconds to spread.
         smoke: { name: '烟雾弹', short: '烟雾', fuse: 1.1, radius: 3.4, grow: 0.9, last: 10, fade: 1.6, near: 1.8 }
@@ -511,8 +512,9 @@ const gameConfig = {
     },
 
     loot: {
-        chance: 0.75,
-        weights: { medkit: 18, armor: 16, weapon: 5, mod: 22, ammo: 28 },
+        chance: 0.95,         // that a loot spot holds something
+        weights: { medkit: 18, armor: 16, weapon: 3.9, mod: 22, ammo: 28 },
+        fallenItem: 0.8,      // that a fallen soldier leaves a medkit or armour besides gun and magazines
         weaponsPerQuarter: 1, // guns placed for sure in each quarter, on top of the weighted draw
         weaponMods: [0, 2],   // a gun found on the ground has this many attachments
         center: { weapon: 'marksman', mods: 2 }
@@ -569,7 +571,7 @@ const gameConfig = {
         firstBreak: 4, breakTime: 9, baseCount: 6, perWave: 4, maxAlive: 36,
         spawnInterval: [0.9, 0.3],  // first wave, and the floor it falls to
         hpGrowth: 0.08,             // +8% zombie health per wave
-        minSpawnDist: 15, supplyDrops: 3, huntPulse: 5, huntChance: 0.6, dropChance: 0.06, ammoDropChance: 0.12
+        minSpawnDist: 15, supplyDrops: 4, huntPulse: 5, huntChance: 0.6, dropChance: 0.08, ammoDropChance: 0.16
     },
 
     // Online rooms (up to 4 players, the host's machine runs the match).

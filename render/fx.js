@@ -8,7 +8,7 @@ const Fx = (() => {
     let lit, glow, decals, tracers;
     const flashes = [], lights = [], ripples = [], shocks = [];
     // Your own footsteps: an edge as far out as they carry, and waves running out to it.
-    const self = { edge: null, waves: [], r: 0, target: 0, alpha: 0, t: 0 };
+    const self = { m: null, r: 0 }, SELF_SEG = 96;
     let flashI = 0, rippleI = 0, shockI = 0;
     // Bullets drawn from a muzzle the camera sees (first person): id -> start offset.
     const tagged = new Map();
@@ -83,14 +83,14 @@ const Fx = (() => {
             const m = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
             m.visible = false; m.renderOrder = 5; scene.add(m); ripples.push({ m, t: 0, life: 1, size: 1 });
         }
-        const ringMat = () => new THREE.MeshBasicMaterial({ color: 0xbfe4ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-        const eg = new THREE.RingGeometry(0.985, 1, 96); eg.rotateX(-Math.PI / 2);
-        self.edge = new THREE.Mesh(eg, ringMat()); self.edge.visible = false; self.edge.renderOrder = 4; scene.add(self.edge);
-        const wg = new THREE.RingGeometry(0.955, 1, 96); wg.rotateX(-Math.PI / 2);
-        for (let i = 0; i < 6; i++) {
-            const m = new THREE.Mesh(wg, ringMat()); m.visible = false; m.renderOrder = 4; scene.add(m);
-            self.waves.push({ m, t: 1e9, r: 0 });
-        }
+        // Your own footsteps: four circles of points, dark glow -> bright line (added light, so black is clear).
+        const sg0 = new THREE.BufferGeometry(), n = SELF_SEG + 1, sc = new Float32Array(n * 4 * 3), si = [];
+        [0, 0.16, 1, 1].forEach((v, k) => sc.fill(v, k * n * 3, (k + 1) * n * 3));
+        for (let k = 0; k < 3; k++) for (let i = 0; i < SELF_SEG; i++) { const a = k * n + i, b = a + n; si.push(a, a + 1, b, b, a + 1, b + 1); }
+        sg0.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 4 * 3), 3).setUsage(THREE.DynamicDrawUsage));
+        sg0.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg0.setIndex(si);
+        self.m = new THREE.Mesh(sg0, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+        self.m.visible = false; self.m.frustumCulled = false; self.m.renderOrder = 4; scene.add(self.m);
         nadeMat = VisShader.lambert({ vertexColors: true, emissive: 0x202020 });
         // Smoke stays pale even where it stops your sight.
         puffs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), VisShader.lambert({ color: 0xc9d0d8, transparent: true, opacity: 0.62, depthWrite: false }, 0.7), 360);
@@ -115,44 +115,26 @@ const Fx = (() => {
         selfRing(0, 0, null, 0);
     }
 
-    // Per frame: the ring round the local player showing how far their footsteps carry
+    // Per frame: the ring round the local player showing how far their footsteps carry now
     // (`range` metres; 0 = silent; null = none: dead, first person, watching someone else).
-    // It is re-measured every `every` seconds, and each time waves run out to it.
+    const quiet = new THREE.Color(), loud = new THREE.Color();
     function selfRing(x, z, range, dt) {
-        const R = C().hearing.selfRing, S = self;
-        if (!(range >= 0)) {
-            S.edge.visible = false; for (const w of S.waves) { w.t = 1e9; w.m.visible = false; }
-            S.r = S.target = S.alpha = S.t = 0;
-            return;
+        const H = C().hearing, R = H.selfRing, S = self;
+        if (range === null) { S.r = 0; S.m.visible = false; return; }
+        S.r += (range - S.r) * (1 - Math.exp(-R.ease * dt));
+        S.m.visible = S.r > 0.6;
+        if (!S.m.visible) return;
+        const k = Math.min(1, S.r / H.stepRange), p = S.m.geometry.attributes.position, n = SELF_SEG + 1;
+        // Line and glow keep their width in metres whatever the radius.
+        const radii = [Math.max(0, S.r - R.glow), S.r - R.line, S.r - R.line, S.r];
+        for (let c = 0; c < 4; c++) for (let i = 0; i < n; i++) {
+            const a = (i / SELF_SEG) * Math.PI * 2;
+            p.setXYZ(c * n + i, Math.cos(a) * radii[c], 0, Math.sin(a) * radii[c]);
         }
-        S.t -= dt;
-        if (S.t <= 0) {
-            S.t = R.every;
-            S.target = range;
-            if (range > 0) {
-                let n = 0;
-                for (const w of S.waves) {
-                    if (n >= R.waves) break;
-                    if (w.t < R.grow) continue; // still running
-                    w.t = -n * R.gap; w.r = range; n++;
-                }
-            }
-        }
-        const k = 1 - Math.exp(-R.ease * dt);
-        if (S.target > 0) S.r += (S.target - S.r) * (S.r > 0.1 ? k : 1);
-        S.alpha += ((S.target > 0 ? 1 : 0) - S.alpha) * k;
-        S.edge.visible = S.alpha > 0.02 && S.r > 0.3;
-        S.edge.position.set(x, 0.05, z); S.edge.scale.set(S.r, 1, S.r);
-        S.edge.material.opacity = 0.3 * S.alpha;
-        for (const w of S.waves) {
-            w.t += dt;
-            const p = w.t / R.grow;
-            w.m.visible = p >= 0 && p < 1;
-            if (!w.m.visible) continue;
-            const r = w.r * (0.1 + 0.9 * (1 - (1 - p) * (1 - p)));
-            w.m.position.set(x, 0.05, z); w.m.scale.set(r, 1, r);
-            w.m.material.opacity = 0.42 * (1 - p) * Math.min(1, p * 6);
-        }
+        p.needsUpdate = true;
+        S.m.position.set(x, 0.05, z);
+        S.m.material.color.copy(quiet.setHex(R.quiet)).lerp(loud.setHex(R.loud), k);
+        S.m.material.opacity = (0.34 + 0.16 * k) * M.clamp((S.r - 0.6) / 1.2, 0, 1);
     }
 
     // ---- particles ----

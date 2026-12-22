@@ -257,7 +257,7 @@ const gameConfig = {
     // stay inside); a shotgun's pellets fill it. fill / edge: opacity by the
     // gun, fading to `far` of that at full range; busy: share left while the
     // hands cannot fire (reload, swap, throw).
-    spreadFan: { color: 0xff3030, sigmas: 2, fill: 0.24, edge: 0.75, far: 0.15, line: 0.05, start: 0.9, ease: 22, busy: 0.35 },
+    spreadFan: { color: 0xff3030, sigmas: 2, fill: 0.24, edge: 0.32, far: 0.15, line: 0.05, start: 0.9, ease: 22, busy: 0.35 },
 
     // Phones fire by themselves, in both views: while an enemy your team sees
     // is on the aim line (the line passes within its body plus `margin`

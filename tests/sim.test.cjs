@@ -336,13 +336,18 @@ test('a frag lands about where it was thrown, hurts enemies in the open and spar
         const none = go({ nade: 'frag', nadeD: 6 }).some(e => e.t === 'throwing');
         // Row 10 of the medium map is a wall at x = 2..6: someone right behind it is safe.
         foe.hp = 100; foe.x = 4.5; foe.z = 9.4; Sim.explode(w, 4.5, 11.6, 6, 80, 5, me.id, { weapon: 'frag', team: me.team, self: 0.5 });
-        return { land, hurt, left, none, walled: foe.hp, wall: GameMap.tileAt(w.map, 4.5, 10.5) === GameMap.WALL };
+        const walled = foe.hp;
+        // On top of a crate it still reaches someone beside it.
+        let crate = null; for (let i = 0; i < w.map.n * w.map.n && !crate; i++) { const x = i % w.map.n + 0.5, z = Math.floor(i / w.map.n) + 0.5; if (GameMap.tileAt(w.map, x, z) === GameMap.COVER && GameMap.tileAt(w.map, x + 1, z) === GameMap.FLOOR) crate = { x, z }; }
+        foe.hp = 100; foe.x = crate.x + 1; foe.z = crate.z; Sim.explode(w, crate.x, crate.z, 4, 60, 5, me.id, { weapon: 'frag', team: me.team, self: 0.5 });
+        return { onCrate: foe.hp, land, hurt, left, none, walled, wall: GameMap.tileAt(w.map, 4.5, 10.5) === GameMap.WALL };
     })()`);
     [4, 8, 12].forEach((d, i) => assert.ok(Math.abs(r.land[i] - d) < 0.35, `thrown ${d}, went off ${r.land[i]}`));
     assert.ok(r.hurt < 60, `hurt: ${r.hurt}`);
     assert.strictEqual(r.left, 0);
     assert.strictEqual(r.none, false, 'an empty kit throws nothing');
     assert.deepStrictEqual([r.wall, r.walled], [true, 100]);
+    assert.ok(r.onCrate < 60, `from a crate: ${r.onCrate}`);
 });
 
 test('smoke hides whoever is behind or in it, but not someone right in front of you, and clears', () => {

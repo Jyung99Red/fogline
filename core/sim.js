@@ -551,10 +551,12 @@ const Sim = (() => {
     function explode(w, x, z, radius, dmg, knock, srcId, o = {}) {
         w.events.push({ t: 'explosion', x, z, radius, nid: o.nid });
         Perception.noise(w, null, 'blast', 30, { x, z });
+        // Walls and crates shelter from it; a grenade up on a crate goes off over the others.
+        const shield = GameMap.tileAt(w.map, x, z) === GameMap.COVER ? GameMap.sightBlock : GameMap.shotBlock;
         for (const u of [...w.units]) {
             if (!u.alive || (o.team !== undefined && u.team === o.team && u.id !== srcId)) continue;
             const d = Math.hypot(u.x - x, u.z - z);
-            if (d > radius + u.r || !GameMap.clear(w.map, x, z, u.x, u.z, GameMap.shotBlock)) continue;
+            if (d > radius + u.r || !GameMap.clear(w.map, x, z, u.x, u.z, shield)) continue;
             const f = 1 - M.clamp((d - u.r) / radius, 0, 1) * 0.6;
             const dir = d > 0.01 ? { x: (u.x - x) / d, z: (u.z - z) / d } : { x: 1, z: 0 };
             damage(w, u, dmg * f * (o.self !== undefined && u.id === srcId ? o.self : 1), { srcId, dir, knock: knock * f, kind: 'blast', weapon: o.weapon || 'blast', x: u.x, z: u.z });

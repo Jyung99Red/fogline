@@ -412,7 +412,7 @@ body:not(.touch) #menu, body:not(.touch) .overlay { cursor: default; }
 #btn-reload { right: calc(22px + var(--safe-r)); bottom: calc(132px + var(--safe-b)); }
 #btn-swap { right: calc(92px + var(--safe-r)); bottom: calc(160px + var(--safe-b)); }
 #btn-pick { --c: 8px; --edge: var(--gold); --fill: rgba(40, 28, 0, 0.82); left: 50%; transform: translateX(-50%); bottom: calc(66px + var(--safe-b)); width: auto; min-width: 120px; max-width: 46vw; height: 44px; padding: 0 20px; color: #ffe080; box-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
-#btn-fire { right: calc(116px + var(--safe-r)); bottom: calc(58px + var(--safe-b)); width: 84px; height: 84px; border-color: rgba(255, 90, 90, 0.75); color: #ffc0c0; background: radial-gradient(circle, rgba(90, 10, 10, 0.35) 55%, rgba(90, 10, 10, 0.65)); font-size: 15px; }
+#btn-fire { right: calc(116px + var(--safe-r)); bottom: calc(76px + var(--safe-b)); width: 84px; height: 84px; border-color: rgba(255, 90, 90, 0.75); color: #ffc0c0; background: radial-gradient(circle, rgba(90, 10, 10, 0.35) 55%, rgba(90, 10, 10, 0.65)); font-size: 15px; }
 #btn-fire.on { background: rgba(200, 30, 30, 0.6); color: #fff; }
 body:not(.fps) #btn-fire, body:not(.fps) #btn-ads { display: none; }
 /* Grenades: two smaller buttons above the reload one, each with how many are left. */
